@@ -21,6 +21,7 @@ src/classpol
 src/cm
 src/ecpp
 src/ecpp-mpi
+src/ecpp-check
 
 aclocal.m4
 autom4te.cache/
