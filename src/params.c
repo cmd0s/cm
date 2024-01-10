@@ -2,7 +2,7 @@
 
 params.c - command line parameter evaluation
 
-Copyright (C) 2009, 2010, 2021, 2022, 2023 Andreas Enge
+Copyright (C) 2009, 2010, 2021, 2022, 2023, 2024 Andreas Enge
 
 This file is part of CM.
 
@@ -37,6 +37,7 @@ static void print_t_options (void);
 static void print_phase_options (void);
 static void print_help (void);
 static void print_help_ecpp (void);
+static void print_help_ecpp_check (void);
 static void print_libraries (void);
 
 /*****************************************************************************/
@@ -84,8 +85,7 @@ static void print_p_options (void)
 
 static void print_f_options (void)
 {
-   printf ("-f followed by a file name outputs the certificate to the "
-           "file.\n");
+   printf ("-f followed by a file name for the certificate.\n");
 }
 
 /*****************************************************************************/
@@ -131,6 +131,16 @@ static void print_help (void)
    print_d_options ();
    print_i_options ();
    print_v_options ();
+}
+
+/*****************************************************************************/
+
+static void print_help_ecpp_check (void)
+{
+   printf ("The following options are recognised: "
+      "'-f', '-h'.\n"
+      "-h prints this help.\n");
+   print_f_options ();
 }
 
 /*****************************************************************************/
@@ -357,6 +367,53 @@ void evaluate_parameters_ecpp (int argc, char* argv [], mpz_ptr n,
 
    if (*verbose)
       print_libraries ();
+}
+
+/*****************************************************************************/
+
+void evaluate_parameters_ecpp_check (int argc, char* argv [],
+   char **filename)
+   /* And yet another version for the little program that checks ECPP
+      certificates stored in a file. */
+{
+   int opt;
+
+   *filename = NULL;
+
+   while ((opt = getopt (argc, argv, "hf:")) != -1) {
+      switch (opt) {
+         case 'f':
+            if (optarg == NULL || optarg [0] == '-') {
+               print_f_options ();
+               exit (1);
+            }
+            else
+               *filename = optarg;
+            break;
+         case 'h':
+            print_help_ecpp_check ();
+            exit (0);
+         case '?':
+            if (isprint (optopt)) {
+               printf ("Unknown option '-%c'.\n", optopt);
+               print_help_ecpp_check ();
+            }
+            else {
+               printf ("Unknown option with character code %i.\n", optopt);
+               print_help_ecpp_check ();
+            }
+            exit (1);
+         default:
+            /* Should not occur. */
+            exit (1);
+      }
+   }
+   if (*filename == NULL) {
+      print_f_options ();
+      exit (1);
+   }
+
+   print_libraries ();
 }
 
 /*****************************************************************************/

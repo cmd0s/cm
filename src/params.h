@@ -2,7 +2,7 @@
 
 params.h - header file for params.c
 
-Copyright (C) 2009, 2010, 2015, 2021, 2022, 2023 Andreas Enge
+Copyright (C) 2009, 2010, 2015, 2021, 2022, 2023, 2024 Andreas Enge
 
 This file is part of CM.
 
@@ -37,6 +37,8 @@ extern void evaluate_parameters (int argc, char* argv [], int_cl_t *d,
 extern void evaluate_parameters_ecpp (int argc, char* argv [],
    mpz_ptr n, bool *output, char** filename, bool *verbose, bool *debug,
    bool *trust, bool *check, int *phases);
+extern void evaluate_parameters_ecpp_check (int argc, char* argv [],
+   char** filename);
 
 #if defined (__cplusplus)
 }
