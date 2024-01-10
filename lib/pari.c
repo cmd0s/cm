@@ -1369,9 +1369,10 @@ static int primecertpartialisvalid (GEN c, bool type, bool verbose)
 
 /*****************************************************************************/
 
-bool cm_pari_ecpp_check (mpz_t **cert, int depth)
+bool cm_pari_ecpp_check (mpz_t **cert, int depth, bool debug)
    /* Given a complete ECPP certificate (after step 2) of length depth in
-      cert, use PARI to check it and return its validity. */
+      cert, use PARI to check it and return its validity.
+      If debug is true, some progress information is printed. */
 {
    pari_sp av;
    bool res;
@@ -1381,7 +1382,7 @@ bool cm_pari_ecpp_check (mpz_t **cert, int depth)
 
    c = cert_get_V (cert, depth);
 
-   res = (primecertpartialisvalid (c, true, false) == 1);
+   res = (primecertpartialisvalid (c, true, debug) == 1);
 
    avma = av;
 

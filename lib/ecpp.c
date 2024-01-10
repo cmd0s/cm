@@ -2,7 +2,7 @@
 
 ecpp.c - code for computing ECPP certificates
 
-Copyright (C) 2021, 2022, 2023 Andreas Enge
+Copyright (C) 2021, 2022, 2023, 2024 Andreas Enge
 
 This file is part of CM.
 
@@ -1860,7 +1860,7 @@ bool cm_ecpp (mpz_srcptr N, const char* modpoldir,
 
       if (check) {
          cm_timer_start (clock);
-         res = cm_pari_ecpp_check (cert2, depth);
+         res = cm_pari_ecpp_check (cert2, depth, debug);
          cm_timer_stop (clock);
          if (verbose)
             printf ("Time for ECPP check (%s): %.0f\n",
