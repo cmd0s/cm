@@ -184,9 +184,17 @@ static GEN cert_get_V (mpz_t **cert, int depth)
 
 void cm_pari_init ()
 {
+   static entree functions_gp []={
+      {"_cm_pari_primecertentryisvalid_worker", 0,
+       (void*) cm_pari_primecertentryisvalid_worker, 11, "GGGG",
+       "worker for primecertentryisvalid",
+       NULL, 0, 0, NULL},
+      {NULL, 0, NULL, 0, NULL, NULL, NULL, 0, 0, NULL}};
+
    pari_init_opts (1ul<<23, 0, INIT_JMPm | INIT_DFTm);
       /* Do not capture SIGSEGV. */
    paristack_setsize (1ul<<23, 1ul<<31);
+   pari_add_module (functions_gp);
 #ifdef HAVE_FLINT
    cm_flint_init ();
 #endif
@@ -1325,14 +1333,6 @@ static int primecertpartialisvalid (GEN c, bool type, bool verbose)
          as an entry is invalid. */
       parfor_t iter;
       GEN p2;
-      static entree functions_gp []={
-         {"_cm_pari_primecertentryisvalid_worker", 0,
-          (void*) cm_pari_primecertentryisvalid_worker, 11, "GGGG",
-          "worker for primecertentryisvalid",
-          NULL, 0, 0, NULL},
-         {NULL, 0, NULL, 0, NULL, NULL, NULL, 0, 0, NULL}};
-
-      pari_add_module (functions_gp);
       parfor_init (&iter, gen_1, stoi (depth),
          strtoclosure("_cm_pari_primecertentryisvalid_worker", 3,
             c, stoi (type == true), stoi (verbose == true)));
