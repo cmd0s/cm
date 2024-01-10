@@ -191,13 +191,15 @@ void cm_pari_init ()
        NULL, 0, 0, NULL},
       {NULL, 0, NULL, 0, NULL, NULL, NULL, 0, 0, NULL}};
 
-   pari_init_opts (1ul<<23, 0, INIT_JMPm | INIT_DFTm);
-      /* Do not capture SIGSEGV. */
-   paristack_setsize (1ul<<23, 1ul<<31);
-   pari_add_module (functions_gp);
 #ifdef HAVE_FLINT
    cm_flint_init ();
 #endif
+   pari_init_opts (1ul<<23, 0, INIT_JMPm | INIT_DFTm | INIT_noIMTm);
+      /* Do not capture SIGSEGV. */
+   paristack_setsize (1ul<<23, 1ul<<31);
+   sd_threadsizemax ("1G", d_SILENT);
+   pari_add_module (functions_gp);
+   pari_mt_init ();
 }
 
 /*****************************************************************************/
@@ -221,10 +223,12 @@ void cm_pari_print_library ()
    av = avma;
 
    v = pari_version ();
-   printf ("PARI: include %i.%li.%li, lib %li.%li.%li\n",
+   printf ("PARI: include %i.%li.%li, lib %li.%li.%li %s, %lu threads\n",
          PARI_VERSION_CODE >> 16, (PARI_VERSION_CODE >> 8) & 255ul,
          PARI_VERSION_CODE & 255ul,
-         itos (gel (v, 1)), itos (gel (v, 2)), itos (gel (v, 3)));
+         itos (gel (v, 1)), itos (gel (v, 2)), itos (gel (v, 3)),
+         paricfg_mt_engine,
+         pari_mt_nbthreads);
 
    avma = av;
 }
