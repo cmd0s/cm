@@ -2,7 +2,7 @@
 
 cm-impl.h - header file for internal use of the cm library
 
-Copyright (C) 2009, 2010, 2012, 2015, 2016, 2018, 2021, 2022, 2023 Andreas Enge
+Copyright (C) 2009, 2010, 2012, 2015, 2016, 2018, 2021, 2022, 2023, 2024 Andreas Enge
 
 This file is part of CM.
 
@@ -251,6 +251,8 @@ extern void cm_ecpp_one_step2 (mpz_t *cert2, mpz_t *cert1, int i,
    const char* modpoldir,
    const char *tmpdir, bool verbose, bool debug, cm_stat_t stat);
 extern bool cm_pari_ecpp_check (mpz_t **cert, int depth, bool debug);
+extern int cm_pari_ecpp_file_check (const char* filename, bool type,
+   bool verbose);
 
 
 /* internal functions related to timers and counters */

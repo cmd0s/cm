@@ -1390,3 +1390,25 @@ bool cm_pari_ecpp_check (mpz_t **cert, int depth, bool debug)
 }
 
 /*****************************************************************************/
+
+int cm_pari_ecpp_file_check (const char* filename, bool type, bool verbose)
+   /* Given the name of a file containing a (partial) ECPP certificate
+      in PARI format, call primecertpartialisvalid on the file content.
+      The values of type and verbose are passed through. */
+{
+   pari_sp av;
+   GEN c;
+   int res;
+
+   av = avma;
+
+   c = gp_read_file (filename);
+
+   res = primecertpartialisvalid (c, type, verbose);
+
+   avma = av;
+
+   return res;
+}
+
+/*****************************************************************************/
