@@ -3,7 +3,7 @@
 
 cm.texi - texinfo documentation for cm
 
-Copyright (C) 2009, 2010, 2012, 2013, 2015, 2016, 2018, 2021, 2022 Andreas Enge
+Copyright (C) 2009, 2010, 2012, 2013, 2015, 2016, 2018, 2021, 2022, 2023, 2024 Andreas Enge
 
 This file is part of CM.
 
@@ -929,6 +929,31 @@ written, but that it is considered invalid in particular by the option
 @code{-c}. It can be completed by subsequent runs specifying @code{-1},
 @code{-2} or none of them.
 
+
+@node ecpp-check
+@section @code{ecpp-check}
+@cindex ecpp-check
+
+This is a small helper application to check the validity of ECPP
+certificates. It requires the @code{-f} parameter followed by the name
+of a file containing a certificate in the PARI/GP format, as created
+by the @code{ecpp} or @code{ecpp-mpi} binaries started with the @code{-f}
+parameter, or by PARI/GP with the @code{primecert} command.
+The ECPP certificates of CM and PARI/GP may differ slightly: CM creates
+points of prime orders on the elliptic curves, while the points created
+by PARI/GP have prime order only after multiplication by the smooth
+cofactor. So every valid CM certificate is a valid PARI/GP certificate,
+but not vice versa. The application checks both cases.
+It can also be used to verify partial certificates, that is, prefixes
+of certificates, in which the downrun has been stopped before the size
+of the number has dropped below 64 bits. This can be used to check whether
+partial computations are correct.
+
+Verification uses functions from PARI/GP, to provide for a way to check
+independently the validity of certificates created by CM. The same internal
+machinery is used by the @code{ecpp} and @code{ecpp-mpi} binaries invoked
+with the @code {-c} flag. PARI/GP multithreading is automatically taken
+into account.
 
 
 @node References

@@ -2,6 +2,7 @@ Recent changes:
   - Add an upper bound on the permitted class number in ECPP, to avoid
     choosing discriminants for which class polynomials cannot be computed
     in reasonable time and with reasonable memory.
+  - Add a binary ecpp-check for checking certificates.
 
 Changes in version 0.4.2 ("Fitzebohnen"), released in May 2023:
   - If the environment variable CM_ECPP_TMPDIR is set, write checkpoint
