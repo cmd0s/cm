@@ -1,4 +1,5 @@
-Recent changes:
+Changes in version 0.4.3 ("Fitzebohnen"), released in February 2024:
+  - Support FLINT version 3.
   - Add an upper bound on the permitted class number in ECPP, to avoid
     choosing discriminants for which class polynomials cannot be computed
     in reasonable time and with reasonable memory.
