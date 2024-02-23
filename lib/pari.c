@@ -197,7 +197,8 @@ void cm_pari_init ()
    pari_init_opts (1ul<<23, 0, INIT_JMPm | INIT_DFTm | INIT_noIMTm);
       /* Do not capture SIGSEGV. */
    paristack_setsize (1ul<<23, 1ul<<31);
-   sd_threadsizemax ("1G", d_SILENT);
+   if (sizeof (long int) * CHAR_BIT >= 64)
+     sd_threadsizemax ("1G", d_SILENT);
    pari_add_module (functions_gp);
    pari_mt_init ();
 }
