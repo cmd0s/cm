@@ -2,7 +2,7 @@
 
 tecpp.c - test of ECPP
 
-Copyright (C) 2021, 2022 Andreas Enge
+Copyright (C) 2021, 2022, 2024 Andreas Enge
 
 This file is part of CM.
 
@@ -21,6 +21,7 @@ with CM; see the file COPYING. If not, write to the Free Software
 Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 */
 
+#include <stdio.h>
 #include "cm.h"
 
 /*****************************************************************************/
