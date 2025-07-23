@@ -2,7 +2,7 @@
 
 ecpp.c - code for computing ECPP certificates
 
-Copyright (C) 2021, 2022, 2023, 2024 Andreas Enge
+Copyright (C) 2021, 2022, 2023, 2024, 2025 Andreas Enge
 
 This file is part of CM.
 
@@ -1065,8 +1065,8 @@ static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
    d = 0;
    no_qstar = 0;
    q = 0;
-   qstar = (long int *) malloc (0);
-   root = (mpz_t *) malloc (0);
+   qstar = (long int *) malloc (sizeof (long int));
+   root = (mpz_t *) malloc (sizeof (mpz_t));
 
    mpz_init (r);
    mpz_init (z);

@@ -633,8 +633,8 @@ static void mpi_worker ()
    mpz_init (N);
    mpz_init (prim);
    no_qstar = 0;
-   qstar = (long int *) malloc (0);
-   qroot = (mpz_t *) malloc (0);
+   qstar = (long int *) malloc (sizeof (long int));
+   qroot = (mpz_t *) malloc (sizeof (mpz_t));
    mpz_init (r);
    mpz_init (z);
    mpz_init (root);
