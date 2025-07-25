@@ -1,4 +1,4 @@
 @set UPDATED 25 July 2025
 @set UPDATED-MONTH July 2025
-@set EDITION 0.4.4
-@set VERSION 0.4.4
+@set EDITION 0.4.5dev
+@set VERSION 0.4.5dev

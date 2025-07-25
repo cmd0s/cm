@@ -33,8 +33,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 
 #define CM_VERSION_MAJOR      0
 #define CM_VERSION_MINOR      4
-#define CM_VERSION_PATCHLEVEL 4
-#define CM_VERSION_STRING     "0.4.4"
+#define CM_VERSION_PATCHLEVEL 5
+#define CM_VERSION_STRING     "0.4.5dev"
 
 #define CM_MODPOL_J           'j'
 #define CM_MODPOL_DOUBLEETA   'd'
