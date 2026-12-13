@@ -1,6 +1,6 @@
 # Lokalne eksperymenty z CM 0.4.4 na Macu
 
-[Wyniki i interpretacja](RESULTS.md) · [Pomiary CSV](results.csv) · [Łatka do czystego CM](cm-0.4.4-local.patch)
+[Pierwsza seria](RESULTS.md) · [Pomiary CSV](results.csv) · [Duże liczby na ośmiu procesach](LARGE-MPI.md) · [Łatka do czystego CM](cm-0.4.4-local.patch)
 
 Katalog główny zawiera zmienione źródła. Skrypt przygotowujący tworzy lokalną kopię wydania w `.cm-lab/upstream`. W tym repozytorium zmiany są już zastosowane. Historyczna łatka z pierwszej serii obejmuje kod i testy w `lib/` i `tests/`. Można ją nałożyć jeden raz w osobnym katalogu z oryginalnym CM 0.4.4. Skrypty i dane z `lab/` są osobne. Wszystkie polecenia poniżej zakładają katalog główny projektu. Dane wejściowe są lokalne i zdefiniowane w `lab/bench.py`.
 
@@ -19,6 +19,14 @@ Lokalny test obu kolejek MPI zajmuje osiem procesów, w tym koordynatora. Skrypt
 
 ```sh
 python3 -B lab/bench.py kolejki-01 --ranks 8 --cases p1001 --profiles fixed24 dynamic24
+```
+
+Do porównania z oryginalnym CM na dużych liczbach użyj tego samego limitu ośmiu procesów dla obu wersji. Skrypt `paired.py` wymaga pełnej serii pomiarów. Dla każdej liczby oblicza iloraz median, stosunek najlepszego czasu oryginału do najgorszego czasu zmienionej wersji i osobne przyspieszenie w każdej parze. Opcja `--include-gp` dolicza czas dodatkowej kontroli zapisanego dowodu do każdej próby przed policzeniem statystyk.
+
+```sh
+python3 -B lab/bench.py duze-01 --ranks 8 --cases p1501 p2001 --profiles fixed24 reference --repeat 2
+python3 -B lab/report.py duze-01 > .cm-lab/logs/duze-01.csv
+python3 -B lab/paired.py .cm-lab/logs/duze-01.csv --ranks 8 --cases p1501 p2001 --profile fixed24 --repeat 2
 ```
 
 Do pomiaru samej drugiej fazy użyj ukończonego pliku pierwszej fazy danej liczby. Skrypt skopiuje go do nowego katalogu i sprawdzi, czy jego zawartość pozostała identyczna.
@@ -58,6 +66,6 @@ make -C .cm-lab/candidate -j8 check
 python3 -B lab/test-local.py
 ```
 
-Testy dodatkowe sprawdzają kolejność wyników MPI, niepełną partię, konstrukcję punktów dla wyróżników −7, −3 i −4, wznowienie na granicy 1024 bitów, błędne limity B oraz odrzucenie zmienionego certyfikatu lub niezgodnej liczby. Osobno sprawdzono na czystej kopii zastosowanie łatki, kompilację, `make check` i obecność nowych plików w `make dist`.
+Testy dodatkowe sprawdzają kolejność wyników MPI, niepełną partię, konstrukcję punktów dla wyróżników −7, −3 i −4, wznowienie na granicy 1024 bitów, błędne limity B oraz odrzucenie zmienionego certyfikatu lub niezgodnej liczby. Sprawdzają też pliki drugiej fazy zapisane w kolejności kończenia zadań oraz odrzucenie niekompletnych lub pomieszanych par pomiarowych. Osobno sprawdzono na czystej kopii zastosowanie łatki, kompilację, `make check` i obecność nowych plików w `make dist`.
 
 Na komputerze użytym w pierwszej serii Homebrew doinstalował brakujące biblioteki i zależności oraz zaktualizował libevent z 2.1.12_1 do 2.1.13_1. Przy łączeniu pakietu PRRTE wystąpił konflikt strony podręcznika `pterm.1` z PuTTY. Plik PuTTY został zachowany. Skrypty odwołują się bezpośrednio do katalogu `opt/prrte/bin`. Linker ostrzegał o wersji docelowej macOS 26.1 przy bibliotekach dla 27.0. Testy dotyczą macOS 27.2.1 na tym komputerze.

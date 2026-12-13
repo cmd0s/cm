@@ -1,17 +1,18 @@
 """Small integration tests with no MPI launcher or network access."""
+import csv
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
 
-from bench import CASES, LAB, PROFILES, ROOT, validate
+from bench import CASES, LAB, PROFILES, ROOT, local_env, validate
+from paired import compare
+from report import check_phase2
 
 BASE = LAB / "candidate/install/bin/ecpp"
-CLEAN = {k: v for k, v in os.environ.items() if not k.startswith("CM_ECPP_")}
-CLEAN.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", VECLIB_MAXIMUM_THREADS="1")
+CLEAN = local_env()
 N = CASES["m1279"]
 
 
@@ -23,6 +24,47 @@ def run(folder, profile, *args, check=True):
 
 
 class Tests(unittest.TestCase):
+    def test_checkpoints_in_completion_order(self):
+        cert = [[11, 2, 2, 1, [4, 5]], [5, 1, 1, 2, [0, 3]]]
+        cpu = {"cm": 1.0, "roots": 2.0, "points": 3.0}
+        stats = "0 0 0 0 0 0 1 0 2 0 3 0 0 0 0 0 0 0 0 0\n\n"
+        last = "1\n5\n1\n1\n2\n0\n3\n" + stats
+        first = "0\n11\n2\n2\n1\n4\n5\n" + stats
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "proof.cert2"
+            path.write_text(last + first)
+            check_phase2(cert, path, cpu)
+            with self.assertRaises(ValueError):
+                check_phase2(cert, path, dict(cpu, roots=0.0))
+            for bad in (last, first + first, last + first.replace("11", "13")):
+                path.write_text(bad)
+                with self.assertRaises(ValueError):
+                    check_phase2(cert, path, cpu)
+
+    def test_paired_report(self):
+        with (ROOT / "lab/results.csv").open(newline="") as src:
+            rows = [r for r in csv.DictReader(src) if r["run"].startswith("paired-small/")]
+
+        def summarize(data, include_gp=False):
+            return compare(data, ["m2203"], "fast24", 1, 3, include_gp)["m2203"]
+
+        x, y, ratio, pairs, floor = summarize(reversed(rows))
+        self.assertAlmostEqual(x, 12.402155)
+        self.assertAlmostEqual(y, 5.681679)
+        self.assertAlmostEqual(ratio, x / y)
+        self.assertEqual(len(pairs), 3)
+        self.assertAlmostEqual(floor, 12.193554 / 5.727795)
+        total = summarize([dict(r, gp_s="1.25") for r in rows], include_gp=True)
+        self.assertAlmostEqual(total[2], (x + 1.25) / (y + 1.25))
+        for bad in [rows[:-1], rows + rows[:1]]:
+            with self.assertRaises(ValueError):
+                summarize(bad)
+        for key, value in (("ranks", "2"), ("binary_sha256", "other"),
+                           ("target_sha256", "other"), ("wall_s", "nan"),
+                           ("replay_sha256", "not-a-full-run")):
+            with self.assertRaises(ValueError):
+                summarize([dict(rows[0], **{key: value}), *rows[1:]])
+
     def test_dispatch(self):
         with tempfile.TemporaryDirectory() as work:
             exe = Path(work) / "dispatch"
@@ -33,7 +75,7 @@ class Tests(unittest.TestCase):
     def test_scaled(self):
         import sys
         subprocess.run([sys.executable, "-B", ROOT / "tests/test_scaled_point.py",
-                        BASE, shutil.which("gp")], env=CLEAN, check=True, timeout=90,
+                        BASE, shutil.which("gp", path=CLEAN["PATH"])], env=CLEAN, check=True, timeout=90,
                        stdout=subprocess.DEVNULL)
 
     def test_resume_and_reject_bad_proof(self):

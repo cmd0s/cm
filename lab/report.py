@@ -39,6 +39,26 @@ def check_primo(cert, path):
             raise ValueError(f"{path}: inconsistent Primo fields at step {i}")
 
 
+def check_phase2(cert, path, cpu):
+    # MPI persists jobs in completion order. Tie each row to the numbered
+    # certificate step before using the cumulative worker timings.
+    seen = set()
+    for row in path.read_bytes().strip().split(b"\n\n"):
+        fields = row.splitlines()
+        if len(fields) != 8 or len(fields[-1].split()) != 20:
+            raise ValueError(f"{path}: malformed phase 2 checkpoint")
+        i, p, t, s, a, x, y = map(int, fields[:-1])
+        if (i in seen or not 0 <= i < len(cert)
+                or cert[i] != [p, t, s, a, [x, y]]):
+            raise ValueError(f"{path}: inconsistent phase 2 step {i}")
+        seen.add(i)
+    if not seen or len(seen) != len(cert):
+        raise ValueError(f"{path}: missing phase 2 steps")
+    times = list(map(float, fields[-1].split()[6:12:2]))
+    if times != [cpu[key] for key in ("cm", "roots", "points")]:
+        raise ValueError(f"{path}: inconsistent phase 2 timers")
+
+
 def inspect(path):
     d = json.loads(path.read_text())
     folder = path.parent
@@ -55,6 +75,7 @@ def inspect(path):
             or "Time for ECPP check (true)" not in (folder / "run.log").read_text()):
         raise ValueError(f"Inconsistent benchmark record: {path}")
     check_primo(cert, primo)
+    check_phase2(cert, folder / "proof.cert2", d["phase2_cpu"])
     if "replay_sha256" in d and digest(folder / "proof.cert1") != d["replay_sha256"]:
         raise ValueError(f"Different phase 1 input in {path}")
     rows = (folder / "proof.cert1").read_bytes().strip().split(b"\n\n")

@@ -4,7 +4,7 @@ This is a development fork of [Andreas Enge's CM](https://gitlab.inria.fr/enge/c
 
 - `main` carries our changes on top of release [0.4.4](https://gitlab.inria.fr/enge/cm/-/tree/0.4.4). The first changes on 2026-12-13 fix the last MPI batch, add optional bounds and point construction, and introduce a Mac test suite.
 - `master` preserves the imported upstream development branch at `b3f070c`. The ten original release tags retain their original objects.
-- [Mac build and test guide](lab/README.md) · [Initial results](lab/RESULTS.md) · [Measurements](lab/results.csv). The guides and results are in Polish.
+- [Mac build and test guide](lab/README.md) · [Initial results](lab/RESULTS.md) · [Eight-process MPI comparison on 1,501 and 2,001 digits](lab/LARGE-MPI.md). The guides and results are in Polish.
 
 ## Building
 

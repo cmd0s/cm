@@ -64,13 +64,18 @@ def timing(path, fields):
             dict(zip(fields, map(float, latest[5::2]))))
 
 
-def run(folder, case, profile, ranks, replay=None):
-    n = CASES[case]
+def local_env():
     env = {k: v for k, v in os.environ.items() if not k.startswith("CM_ECPP_")}
-    env.update(PROFILES[profile])
     env.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", VECLIB_MAXIMUM_THREADS="1")
     brew = env.get("BREW_PREFIX", "/opt/homebrew")
     env["PATH"] = f"{brew}/opt/open-mpi/bin:{brew}/opt/prrte/bin:{brew}/bin:" + env["PATH"]
+    return env
+
+
+def run(folder, case, profile, ranks, replay=None):
+    n = CASES[case]
+    env = local_env()
+    env.update(PROFILES[profile])
     build = "reference" if profile == "reference" else "candidate"
     binary = LAB / build / "install/bin" / ("ecpp-mpi" if ranks > 1 else "ecpp")
     cmd = [str(binary), "-v", "-c", "-n", str(n), "-f", "proof"]
