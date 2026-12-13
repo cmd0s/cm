@@ -7,7 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
-from bench import CASES, LAB, PROFILES, ROOT, local_env, validate
+from bench import CASES, LAB, PROFILES, ROOT, finish_gp, local_env, validate, run as full_run
+from large import choose_profile
 from paired import compare
 from report import check_phase2
 
@@ -24,6 +25,83 @@ def run(folder, profile, *args, check=True):
 
 
 class Tests(unittest.TestCase):
+    def test_select_long_trial(self):
+        fixed = dict(case="p5000", ranks=12, verify_threads=11, binary_sha256="b", gp_sha256="g",
+                     target_sha256="t", replay_sha256="", profile="fixed24", wall_s=55, gp_s=3)
+        alternate = dict(fixed, profile="ranked12", wall_s=53, gp_s=7)
+        self.assertEqual(choose_profile([fixed, alternate], "ranked12"), "fixed24")
+        alternate["gp_s"] = 4
+        self.assertEqual(choose_profile([fixed, alternate], "ranked12"), "ranked12")
+        for bad in [dict(alternate, ranks=8), dict(alternate, binary_sha256="c"),
+                    dict(alternate, resumed_from="test"), dict(alternate, profile="ranked24")]:
+            with self.assertRaises(ValueError):
+                choose_profile([fixed, bad], "ranked12")
+        for digits in (3000, 5000, 10000):
+            self.assertEqual(len(str(CASES[f"p{digits}"])), digits)
+
+    def test_gp_retry_keeps_cm_timing(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as work:
+            dest = Path(work) / "trial"
+            with patch("bench.validate", side_effect=ValueError("GP interrupted")):
+                with self.assertRaisesRegex(ValueError, "GP interrupted"):
+                    full_run(dest, "m127", "control", 1)
+            saved = json.loads((dest / "cm-complete.json").read_text())
+            self.assertFalse((dest / "result.json").exists())
+            proof = dest / "proof"
+            original = proof.read_bytes()
+            proof.write_bytes(original + b" ")
+            with self.assertRaisesRegex(ValueError, "changed"):
+                finish_gp(dest)
+            proof.write_bytes(original)
+            finish_gp(dest)
+            result = json.loads((dest / "result.json").read_text())
+            self.assertTrue(result["verified"])
+            self.assertEqual(result["wall_s"], saved["wall_s"])
+            with self.assertRaises(FileExistsError):
+                finish_gp(dest)
+
+    def test_terminal_prime_and_strict_bound(self):
+        # y² = x³ + 2x + 7 over F101 has 106 points. (4,33) has
+        # order 53, (2,25) order 106. Composite q must be rejected.
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "toy"
+            for entry, valid in (("[[101,-4,2,2,[4,33]]]", True),
+                                 ("[[101,-4,2,2,[2,25]]]", True),
+                                 ("[[101,-4,1,2,[2,25]]]", False),
+                                 ("[[101,0,51,1,[0,0]]]", False),
+                                 ("[[101,-4,0,2,[4,33]]]", False),
+                                 ("[]", False), ("[1]", False)):
+                path.write_text(entry + "\n")
+                proc = subprocess.run([BASE.with_name("ecpp-check"), "-f", path],
+                                      text=True, capture_output=True, env=CLEAN, timeout=15)
+                self.assertEqual(proc.returncode, 0 if valid else 1, entry)
+                if not valid:
+                    self.assertIn("also invalid", proc.stdout)
+
+    def test_ranking_and_parallel_check(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            for mode in (None, "0", "24"):
+                env = dict(CLEAN, CM_ECPP_VERIFY_THREADS="2")
+                if mode is not None:
+                    env["CM_ECPP_ROOT_PENALTY"] = mode
+                dest = path / str(mode)
+                proc = subprocess.run([BASE, "-v", "-c", "-n", str(CASES["m521"]), "-f", dest],
+                                      text=True, capture_output=True, env=env, timeout=60, check=True)
+                self.assertIn("ECPP verification threads: 2", proc.stderr)
+                self.assertIn("ECPP check (true)", proc.stdout)
+                self.assertGreater(validate(dest, CASES["m521"], CLEAN, 2), 0)
+            self.assertEqual((path / "None").read_bytes(), (path / "0").read_bytes())
+            for key, values in (("CM_ECPP_ROOT_PENALTY", ("-1", "65", "24x", "")),
+                                ("CM_ECPP_VERIFY_THREADS", ("0", "17", "2x", ""))):
+                for bad in values:
+                    p = subprocess.run([BASE, "-n", str(CASES["m127"]), "-c"],
+                                       cwd=work, text=True, capture_output=True,
+                                       env={**CLEAN, key: bad}, timeout=15)
+                    self.assertNotEqual(p.returncode, 0)
+                    self.assertIn(key, p.stderr)
+
     def test_checkpoints_in_completion_order(self):
         cert = [[11, 2, 2, 1, [4, 5]], [5, 1, 1, 2, [0, 3]]]
         cpu = {"cm": 1.0, "roots": 2.0, "points": 3.0}

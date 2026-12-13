@@ -6,6 +6,7 @@ import csv
 import hashlib
 import json
 from pathlib import Path
+import re
 import statistics
 import sys
 
@@ -43,6 +44,8 @@ def check_phase2(cert, path, cpu):
     # MPI persists jobs in completion order. Tie each row to the numbered
     # certificate step before using the cumulative worker timings.
     seen = set()
+    root_cost = {}
+    previous = 0.0
     for row in path.read_bytes().strip().split(b"\n\n"):
         fields = row.splitlines()
         if len(fields) != 8 or len(fields[-1].split()) != 20:
@@ -52,30 +55,45 @@ def check_phase2(cert, path, cpu):
                 or cert[i] != [p, t, s, a, [x, y]]):
             raise ValueError(f"{path}: inconsistent phase 2 step {i}")
         seen.add(i)
+        current = float(fields[-1].split()[8])
+        root_cost[i] = current - previous
+        previous = current
     if not seen or len(seen) != len(cert):
         raise ValueError(f"{path}: missing phase 2 steps")
     times = list(map(float, fields[-1].split()[6:12:2]))
     if times != [cpu[key] for key in ("cm", "roots", "points")]:
         raise ValueError(f"{path}: inconsistent phase 2 timers")
+    return root_cost
 
 
 def inspect(path):
     d = json.loads(path.read_text())
-    folder = path.parent
+    folder = path.resolve().parent
     n = CASES[d["case"]]
     proof = folder / "proof"
     primo = folder / "proof.primo"
     cert = json.loads(proof.read_bytes())
+    log = (folder / "run.log").read_text(errors="replace")
     original = json.loads((folder / "input.json").read_bytes())
     if (d["verified"] is not True or d["environment"] != PROFILES[d["profile"]]
             or any(d.get(k) != v for k, v in original.items())
             or d["proof_sha256"] != digest(proof) or d["primo_sha256"] != digest(primo)
             or hashlib.sha256(str(n).encode()).hexdigest() != d["target_sha256"]
             or len(cert) != d["steps"] or cert[0][0] != n
-            or "Time for ECPP check (true)" not in (folder / "run.log").read_text()):
+            or "Time for ECPP check (true)" not in log):
         raise ValueError(f"Inconsistent benchmark record: {path}")
     check_primo(cert, primo)
-    check_phase2(cert, folder / "proof.cert2", d["phase2_cpu"])
+    if "checkpoints" in d:
+        for name in ("proof.cert1", "proof.cert2"):
+            if digest(folder / name) != d["checkpoints"][name]:
+                raise ValueError(f"Checkpoint changed: {path}")
+    roots = check_phase2(cert, folder / "proof.cert2", d["phase2_cpu"])
+    for name, checksum in d.get("prefixes", {}).items():
+        src = LAB / "runs" / d["resumed_from"] / name
+        buf = src.read_bytes()
+        prefix = buf[:buf.rfind(b"\n\n") + 2]
+        if hashlib.sha256(prefix).hexdigest() != checksum or not (folder / name).read_bytes().startswith(prefix):
+            raise ValueError(f"Different checkpoint prefix: {path}")
     if "replay_sha256" in d and digest(folder / "proof.cert1") != d["replay_sha256"]:
         raise ValueError(f"Different phase 1 input in {path}")
     rows = (folder / "proof.cert1").read_bytes().strip().split(b"\n\n")
@@ -91,7 +109,7 @@ def inspect(path):
                 or (i+1 == len(cert) and q.bit_length() > 64)):
             raise ValueError(f"Bad chain at {i}: {path}")
     phase1 = d.get("phase1_wall", {})
-    return dict(run=str(folder.relative_to(LAB / "runs")), case=d["case"], digits=d["digits"],
+    item = dict(run=str(folder.relative_to(LAB / "runs")), case=d["case"], digits=d["digits"],
                 profile=d["profile"], ranks=d["ranks"], steps=d["steps"], platform=d["platform"],
                 wall_s=d["wall_s"], cpu_s=d.get("cpu_s", ""), gp_s=d["gp_s"],
                 phase1_s=phase1.get("total", ""), gcd_s=phase1.get("gcd", ""),
@@ -102,6 +120,20 @@ def inspect(path):
                 target_sha256=d["target_sha256"],
                 binary_sha256=d["binary"], gp_sha256=d["gp"],
                 proof_sha256=d["proof_sha256"], primo_sha256=d["primo_sha256"])
+    if "verify_threads" in d:
+        threads = d["verify_threads"]
+        if threads > 1 and f"ECPP verification threads: {threads}\n" not in log:
+            raise ValueError(f"Wrong verification thread count: {path}")
+        item.update(verify_threads=threads, cm_check_s=d.get("cm_check_s", ""),
+                    resumed_from=d.get("resumed_from", ""), high_degree_steps="", high_degree_cpu_s="")
+        if "replay_sha256" not in d and "resumed_from" not in d:
+            factors = re.findall(r"largest prime of h:\s*(\d+)", log)
+            if len(factors) != len(cert):
+                raise ValueError(f"Missing class-number information: {path}")
+            high = [i for i, p in enumerate(factors) if int(p) >= 11]
+            item.update(high_degree_steps=len(high),
+                        high_degree_cpu_s=round(sum(roots[i] for i in high), 6))
+    return item
 
 
 def main():
@@ -127,12 +159,14 @@ def main():
             records.append(item)
     if len({(r["gp_sha256"], r["platform"]) for r in records}) != 1:
         raise ValueError("Mixed platforms or GP versions. Report separately")
-    writer = csv.DictWriter(sys.stdout, fieldnames=records[0], lineterminator="\n")
+    fields = list(dict.fromkeys(k for row in records for k in row))
+    writer = csv.DictWriter(sys.stdout, fieldnames=fields, lineterminator="\n")
     writer.writeheader()
     writer.writerows(records)
     print(f"Checked {len(records)} runs", file=sys.stderr)
     for case in sorted({r["case"] for r in records}, key=lambda k: CASES[k]):
-        subset = [r for r in records if r["case"] == case and r["ranks"] == 1 and not r["replay_sha256"]]
+        subset = [r for r in records if r["case"] == case and r["ranks"] == 1
+                  and not r["replay_sha256"] and not r.get("resumed_from")]
         a, b = ([r["wall_s"] for r in subset if r["profile"] == key]
                 for key in ("reference", "fast24"))
         if a and b:

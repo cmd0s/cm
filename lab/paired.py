@@ -10,17 +10,19 @@ from statistics import median
 from bench import CASES, PROFILES
 
 
-def compare(rows, cases, profile, ranks, repeat, include_gp=False):
+def compare(rows, cases, profile, ranks, repeat, include_gp=False, baseline="reference"):
     """Require one matched pair per case and repetition from the same series."""
+    if baseline == profile:
+        raise ValueError("Select distinct profiles")
     rows = list(rows)
-    if not rows or len({(r["platform"], r["gp_sha256"]) for r in rows}) != 1:
-        raise ValueError("Expected one platform and GP build")
+    if not rows or len({(r["platform"], r["gp_sha256"], r.get("verify_threads") or "1") for r in rows}) != 1:
+        raise ValueError("Expected one platform, GP build and verification thread count")
     builds, timings = {}, {}
     labels = set()
     for r in rows:
         case, mode = r["case"], r["profile"]
         if (case not in cases or int(r["ranks"]) != ranks
-                or mode not in ("reference", profile) or r["replay_sha256"]):
+                or mode not in (baseline, profile) or r["replay_sha256"] or r.get("resumed_from")):
             raise ValueError(f'Unexpected trial: {r["run"]}')
         label, name = r["run"].split("/")
         labels.add(label)
@@ -43,10 +45,12 @@ def compare(rows, cases, profile, ranks, repeat, include_gp=False):
         timings[key] = t
     if len(labels) != 1 or len(timings) != 2 * len(cases) * repeat:
         raise ValueError("Use one complete series with all requested trials")
+    if baseline != "reference" and builds[baseline] != builds[profile]:
+        raise ValueError("Candidate profiles require a single identical build")
     result = {}
     for case in cases:
         a, b = ([timings[case, i, mode] for i in range(1, repeat + 1)]
-                for mode in ("reference", profile))
+                for mode in (baseline, profile))
         result[case] = (median(a), median(b), median(a) / median(b),
                         [x/y for x, y in zip(a, b)], min(a) / max(b))
     return result
@@ -57,7 +61,8 @@ def main():
     parser.add_argument("csv", type=Path)
     parser.add_argument("--cases", nargs="+", required=True, choices=CASES)
     parser.add_argument("--profile", required=True, choices=sorted(set(PROFILES) - {"reference"}))
-    parser.add_argument("--ranks", type=int, required=True, choices=range(1, 9))
+    parser.add_argument("--baseline", default="reference", choices=PROFILES)
+    parser.add_argument("--ranks", type=int, required=True, choices=range(1, 17))
     parser.add_argument("--repeat", type=int, required=True, choices=range(2, 21))
     parser.add_argument("--include-gp", action="store_true",
                         help="Also include the separate verification of the saved proof")
@@ -66,9 +71,9 @@ def main():
         parser.error("Duplicate case")
     with args.csv.open(newline="") as src:
         summaries = compare(csv.DictReader(src), args.cases, args.profile, args.ranks,
-                            args.repeat, args.include_gp)
+                            args.repeat, args.include_gp, args.baseline)
     print("CM + GP" if args.include_gp else "CM")
-    print(f"case  reference_s  {args.profile}_s  median_ratio  min_ref/max_candidate  paired_ratios")
+    print(f"case  {args.baseline}_s  {args.profile}_s  median_ratio  min_base/max_candidate  paired_ratios")
     for case, (x, y, ratio, pairs, floor) in summaries.items():
         print(case, f"{x:.3f}  {y:.3f}  {ratio:.3f}x  {floor:.3f}x",
               *(f"{value:.3f}x" for value in pairs))

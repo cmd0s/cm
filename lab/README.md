@@ -69,3 +69,54 @@ python3 -B lab/test-local.py
 Testy dodatkowe sprawdzają kolejność wyników MPI, niepełną partię, konstrukcję punktów dla wyróżników −7, −3 i −4, wznowienie na granicy 1024 bitów, błędne limity B oraz odrzucenie zmienionego certyfikatu lub niezgodnej liczby. Sprawdzają też pliki drugiej fazy zapisane w kolejności kończenia zadań oraz odrzucenie niekompletnych lub pomieszanych par pomiarowych. Osobno sprawdzono na czystej kopii zastosowanie łatki, kompilację, `make check` i obecność nowych plików w `make dist`.
 
 Na komputerze użytym w pierwszej serii Homebrew doinstalował brakujące biblioteki i zależności oraz zaktualizował libevent z 2.1.12_1 do 2.1.13_1. Przy łączeniu pakietu PRRTE wystąpił konflikt strony podręcznika `pterm.1` z PuTTY. Plik PuTTY został zachowany. Skrypty odwołują się bezpośrednio do katalogu `opt/prrte/bin`. Linker ostrzegał o wersji docelowej macOS 26.1 przy bibliotekach dla 27.0. Testy dotyczą macOS 27.2.1 na tym komputerze.
+
+## Weryfikacja wielowątkowa, wybór dyskryminantu i długie pomiary
+
+Profil `fixed24` utrzymuje B = 2^24 w próbach z 8, 12 i 16 procesami Open MPI na tym Macu. Profil `ranked24` stosuje tę samą granicę i dodatkowo ustawia `CM_ECPP_ROOT_PENALTY=24`. W nazwach `ranked12`, `ranked24` i `ranked48` liczba oznacza maksymalną karę w bitach, niezależną od wykładnika B. Domyślna kara wynosi 0 i zachowuje dotychczasowe sortowanie. Opcja środowiskowa przyjmuje liczby 0–64.
+
+Dla dodatniej kary P sortujemy dopuszczalne malejące ogniwa według długości kandydata w bitach powiększonej o koszt. Dla największego czynnika pierwszego liczby klas ≤5 koszt wynosi 0. Dla 7 jest to P/4 zaokrąglone w górę, dla 11–17 połowa P zaokrąglona w górę, a od 19 pełne P. Przy remisie decydują dokładna wartość kandydata i indeks z oryginalnej kolejności zadań. Kroki bez zmniejszenia liczby pozostają na końcu jako możliwość awaryjna MPI. Reguła nie odrzuca kandydatów i nie zmienia matematycznych warunków dowodu.
+
+W lokalnej kompilacji każdy proces obliczeniowy używa jednego wątku PARI. `--verify-threads N` ustawia `CM_ECPP_VERIFY_THREADS=N` dla końcowego sprawdzenia `-c` oraz tyle samo wątków dla osobnego procesu GP po zakończeniu MPI. Program CM przywraca poprzedni limit po weryfikacji. W trybie szeregowym skrypt pomiarowy używa jednego wątku. Osobny skrypt `verify.py` pozwala mierzyć samą kontrolę na różnych liczbach wątków bez ponownego szukania łańcucha. Wymaga pełnego, zweryfikowanego katalogu próby z tej maszyny.
+
+Poprawiono warunek q > (N^(1/4) + 1)^2 oraz sprawdzanie pierwszości końcowej liczby q. Pusty certyfikat jest błędny. Programy `ecpp` i `ecpp-mpi` zgłaszają błędny wynik `-c` kodem wyjścia. Samodzielny `ecpp-check` zwraca 0 tylko dla poprawnego pełnego dowodu CM lub PARI. Wcześniejsza wersja mogła zwracać 0 po błędzie.
+
+### Porównanie przy tym samym B
+
+Poniższy przykład wykonuje cztery próby w kolejności A, B, B, A. W powtórzeniu można zmienić liczbę procesów, zachowując siedem wątków obu kontroli. Każda seria wymaga nowej etykiety.
+
+```sh
+python3 -B lab/bench.py test12 --ranks 12 --verify-threads 7 --cases p1501 --profiles fixed24 ranked24 --repeat 2
+python3 -B lab/report.py test12 > .cm-lab/logs/test12.csv
+python3 -B lab/paired.py .cm-lab/logs/test12.csv --cases p1501 --ranks 12 --repeat 2 --baseline fixed24 --profile ranked24 --include-gp
+python3 -B lab/verify.py .cm-lab/runs/test12/p1501-fixed24-1 --threads 1 7
+```
+
+### Długie próby i obserwacja
+
+Seria `large.py` wykonuje po jednym pełnym przebiegu obu profili dla 3000 i 5000 cyfr, w odwrotnej kolejności między tymi liczbami. Wybiera profil o mniejszej sumie czasu CM i GP dla 5000 cyfr, a potem wykonuje jeden pełny dowód 10 000-cyfrowy. Po każdej próbie sprawdza dowód, eksport Primo i pliki stanu. Limit wątków sprawdzania jest o jeden mniejszy niż liczba procesów MPI. Każda próba ma własny katalog. Skrypt utrzymuje limit 12 000 cyfr na konwersje dziesiętne w tym procesie Pythona, limit 7 dni na uruchomienie CM i 24 godziny na GP. Dla długiego zadania pozostaw laptop otwarty i podłączony do zasilania. Narzędzie `caffeinate -s` działa na zasilaniu sieciowym przez czas uruchomionego polecenia.
+
+```sh
+caffeinate -s python3 -B lab/large.py duze-02 --ranks 12 --ranked ranked24
+```
+
+Opcja `--ranked ranked12` umożliwia porównanie łagodniejszej kary z `fixed24`. W innym terminalu można odczytać bieżący stan lub wskazać całą serię. W pierwszej fazie liczba kroków do końca jest nieznana. Kiedy faza druga się zacznie, znany jest już docelowy rozmiar łańcucha. Dopiero powstanie `result.json` potwierdza weryfikację CM i GP. `complete.json` w katalogu całej serii powstaje po dodatkowym audycie wszystkich pięciu wyników.
+
+```sh
+python3 -B lab/progress.py
+python3 -B lab/progress.py duze-02
+python3 -B lab/report.py duze-02 > .cm-lab/logs/duze-02.csv
+```
+
+### Przerwanie i odzyskiwanie
+
+Po zatrzymaniu procesu można odzyskać pojedynczą próbę. Oryginał zostaje na miejscu. Wartości parametrów, wejście i pliki wykonywalne muszą zgadzać się z `input.json`. Poniższe dwa polecenia dotyczą różnych sytuacji.
+
+1. Jeżeli istnieje `cm-complete.json`, ale brakuje `result.json`, ponów wyłącznie GP. Program kontroluje skróty dowodów, plików stanu i weryfikatora.
+2. Jeżeli CM nie zakończył pracy i są pełne rekordy w `proof.cert1`, uruchom `--resume` w nowej etykiecie. Skrypt odrzuca niekompletną końcówkę po ostatnim separatorze, sprawdza spójność łańcucha i indeksów drugiej fazy, a następnie kontroluje zachowanie odzyskanego prefiksu. Wynik wznowionej próby mierzy tylko ostatnie uruchomienie. Takiej próby nie wolno używać do porównań całkowitego czasu. Wznowienie pojedynczej próby nie kontynuuje samoczynnie kolejnych elementów serii.
+
+```sh
+python3 -B lab/retry_gp.py .cm-lab/runs/duze-02/p5000-ranked24-1
+python3 -B lab/bench.py odzysk-01 --ranks 12 --verify-threads 11 --cases p5000 --profiles ranked24 --resume .cm-lab/runs/duze-02/p5000-ranked24-1
+```
+
+Dodatkowe testy można uruchomić przez `python3 -B lab/test_checkpoints.py` oraz `python3 -B lab/test_resume_mpi.py`. Drugi test uruchamia cztery procesy MPI lokalnie i symuluje przerwanie zapisu obu faz w katalogach tymczasowych.
