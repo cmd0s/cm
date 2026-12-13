@@ -6,6 +6,15 @@ This is a development fork of [Andreas Enge's CM](https://gitlab.inria.fr/enge/c
 - `master` preserves the imported upstream development branch at `b3f070c`. The ten original release tags retain their original objects.
 - [Mac build and test guide](lab/README.md) · [Initial results](lab/RESULTS.md) · [Eight-process MPI comparison on 1,501 and 2,001 digits](lab/LARGE-MPI.md). [Threaded verification, discriminant selection and CPU scaling](lab/CPU.md). The guides and results are in Polish.
 
+## Certificate attribution
+
+Since 2026-12-13 this fork identifies itself as **CM 0.4.4-omc1**. The suffix
+identifies OneMoreCurve's first revision of Andreas Enge's CM 0.4.4. The
+Primo format 4 export retains the original CM URL and credits the author
+and OneMoreCurve separately in `[Comments]`. The suffix also appears in the
+library and verbose CLI output. Existing certificates retain their original
+bytes and hashes. FactorDB controls how it displays software versions.
+
 ## Building
 
 A Git checkout does not contain generated Autotools files. On Apple Silicon with the dependencies in the [guide](lab/README.md), run

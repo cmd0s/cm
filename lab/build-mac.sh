@@ -29,12 +29,23 @@ mkdir -p "$build/src-tree"
 # Some files shipped by Autotools are read-only in the release tarball.
 # Only make our disposable copies writable before refreshing them.
 find "$build/src-tree" -type f ! -perm -0200 -exec chmod u+w {} +
+for name in AUTHORS COPYING ChangeLog INSTALL Makefile.am NEWS README configure.ac data doc lib m4 src tests; do
+    cp -Rp "$src/$name" "$build/src-tree/"
+done
 # Git omits the generated Autotools files. Reuse those from the verified
 # 0.4.4 distribution only while the build inputs are compatible.
-if [[ ! -f $src/configure ]]; then
+version=$(awk '/^#define CM_VERSION_STRING / {gsub(/"/,"",$3); print $3}' "$src/lib/cm.h")
+[[ $version =~ ^0\.4\.4(-omc[0-9]+)?$ ]]
+grep -Fq "AC_INIT([cm],[$version]," "$src/configure.ac"
+if [[ ! -f $src/configure ]] || ! grep -Fxq "PACKAGE_VERSION='$version'" "$src/configure"; then
     dist=$work/upstream
     test -f "$dist/configure" || { echo "Run lab/prepare-mac.sh first" >&2; exit 1; }
-    for input in configure.ac m4/lx_find_mpi.m4 m4/valgrind-tests.m4; do
+    find "$build/src-tree" -type f ! -perm -0200 -exec chmod u+w {} +
+    # The fork changes only the release string in AC_INIT. Verify this
+    # before adapting the release's generated configure in the build tree.
+    sed "s/0[.]4[.]4/$version/g" "$dist/configure.ac" | cmp "$src/configure.ac" - ||
+        { echo "Run autoreconf -fi first" >&2; exit 1; }
+    for input in m4/lx_find_mpi.m4 m4/valgrind-tests.m4; do
         cmp "$dist/$input" "$src/$input" || { echo "Run autoreconf -fi first" >&2; exit 1; }
     done
     for dir in . data data/af data/df data/mf doc lib src tests; do
@@ -45,6 +56,9 @@ if [[ ! -f $src/configure ]]; then
         sed -n '/^EXTRA_DIST = /p' "$src/$dir/Makefile.am" >> "$build/src-tree/$dir/Makefile.in"
     done
     cp -Rp "$dist"/{aclocal.m4,config,config.h.in,configure} "$build/src-tree/"
+    sed -i '' "s/0[.]4[.]4/$version/g" "$build/src-tree/configure"
+    # Reconfigure on a version change below, not on every incremental build.
+    touch -r "$dist/configure" "$build/src-tree/configure"
     # Checkout mtimes are newer than the release's prebuilt manual. Reuse
     # it only if both Texinfo inputs are byte-identical to the release.
     if cmp -s "$src/doc/cm.texi" "$dist/doc/cm.texi" &&
@@ -59,15 +73,12 @@ if [[ ! -f $src/configure ]]; then
 else
     cp -Rp "$src"/{Makefile.in,aclocal.m4,config,config.h.in,configure} "$build/src-tree/"
 fi
-for name in AUTHORS COPYING ChangeLog INSTALL Makefile.am NEWS README configure.ac data doc lib m4 src tests; do
-    cp -Rp "$src/$name" "$build/src-tree/"
-done
 sed -i '' '/^   pari_mt_init ();/i\
    sd_nbthreads ("1", d_SILENT);
 ' "$build/src-tree/lib/pari.c"
 test "$(grep -c 'sd_nbthreads ("1", d_SILENT);' "$build/src-tree/lib/pari.c")" -eq 1
 cd "$build"
-if [[ ! -e Makefile ]]; then
+if [[ ! -e Makefile ]] || ! grep -Fxq "VERSION = $version" Makefile; then
     bash ./src-tree/configure --prefix="$build/install" --disable-shared --enable-mpi
 fi
 make -j"$jobs"
