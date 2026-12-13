@@ -42,3 +42,8 @@ m4/lt~obsolete.m4
 myconfigure
 stamp-h1
 
+
+# Local CM builds, benchmark working files and certificates
+/.cm-lab/
+__pycache__/
+*.py[cod]

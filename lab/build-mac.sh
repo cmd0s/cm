@@ -1,0 +1,64 @@
+#!/bin/bash
+# Keep all build products separate from both sets of sources.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+work=$root/.cm-lab
+prefix=$work/prefix
+kind=${1:-candidate}
+case "$kind" in
+  reference) src=$work/upstream ;;
+  candidate) src=$root ;;
+  *) echo "Use reference or candidate" >&2; exit 2 ;;
+esac
+test -f "$src/lib/ecpp.c"
+jobs=${CM_BUILD_JOBS:-8}
+case "$jobs" in [1-8]) ;; *) echo "CM_BUILD_JOBS must be 1..8" >&2; exit 2 ;; esac
+brew_prefix=${BREW_PREFIX:-/opt/homebrew}
+export PATH="$brew_prefix/opt/open-mpi/bin:$brew_prefix/opt/prrte/bin:$brew_prefix/bin:$PATH"
+export CFLAGS="-O3 -mcpu=native"
+export CPPFLAGS="-I$prefix/include -I$brew_prefix/include"
+export LDFLAGS="-L$prefix/lib -L$brew_prefix/lib"
+export CC=clang
+export MPICC="$brew_prefix/opt/open-mpi/bin/mpicc"
+build=$work/$kind
+mkdir -p "$build" "$work/logs"
+# Use identical PARI thread limits in the two versions, including make check.
+# Do not change the original source snapshot.
+mkdir -p "$build/src-tree"
+# Git omits the generated Autotools files. Reuse those from the verified
+# 0.4.4 distribution only while the build inputs are compatible.
+if [[ ! -f $src/configure ]]; then
+    dist=$work/upstream
+    test -f "$dist/configure" || { echo "Run lab/prepare-mac.sh first" >&2; exit 1; }
+    for input in configure.ac m4/lx_find_mpi.m4 m4/valgrind-tests.m4; do
+        cmp "$dist/$input" "$src/$input" || { echo "Run autoreconf -fi first" >&2; exit 1; }
+    done
+    for dir in . data data/af data/df data/mf doc lib src tests; do
+        sed '/^EXTRA_DIST = /d' "$src/$dir/Makefile.am" | cmp "$dist/$dir/Makefile.am" - ||
+            { echo "Run autoreconf -fi first" >&2; exit 1; }
+        mkdir -p "$build/src-tree/$dir"
+        cp -p "$dist/$dir/Makefile.in" "$build/src-tree/$dir/"
+        sed -n '/^EXTRA_DIST = /p' "$src/$dir/Makefile.am" >> "$build/src-tree/$dir/Makefile.in"
+    done
+    cp -Rp "$dist"/{aclocal.m4,config,config.h.in,configure} "$build/src-tree/"
+    cp -p "$dist"/doc/{cm.info,stamp-vti} "$build/src-tree/doc/"
+    mkdir -p "$build/src-tree/m4"
+    cp -p "$dist"/m4/l{ibtool,t*}.m4 "$build/src-tree/m4/"
+else
+    cp -Rp "$src"/{Makefile.in,aclocal.m4,config,config.h.in,configure} "$build/src-tree/"
+fi
+for name in AUTHORS COPYING ChangeLog INSTALL Makefile.am NEWS README configure.ac data doc lib m4 src tests; do
+    cp -Rp "$src/$name" "$build/src-tree/"
+done
+sed -i '' '/^   pari_mt_init ();/i\
+   sd_nbthreads ("1", d_SILENT);
+' "$build/src-tree/lib/pari.c"
+test "$(grep -c 'sd_nbthreads ("1", d_SILENT);' "$build/src-tree/lib/pari.c")" -eq 1
+cd "$build"
+if [[ ! -e Makefile ]]; then
+    bash ./src-tree/configure --prefix="$build/install" --disable-shared --enable-mpi
+fi
+make -j"$jobs"
+make install
+shasum -a 256 install/bin/ecpp install/bin/ecpp-mpi > binaries.sha256

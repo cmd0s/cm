@@ -1,0 +1,632 @@
+--- a/lib/Makefile.am
++++ b/lib/Makefile.am
+@@ -1,6 +1,7 @@
+ AM_CFLAGS=-std=c99
+ 
+ include_HEADERS = cm.h cm-arith.h
++EXTRA_DIST = cm-prp-dispatch.h
+ 
+ lib_LTLIBRARIES = libcm.la
+ if MPI
+--- a/lib/Makefile.in
++++ b/lib/Makefile.in
+@@ -387,6 +387,7 @@
+ top_srcdir = @top_srcdir@
+ AM_CFLAGS = -std=c99
+ include_HEADERS = cm.h cm-arith.h
++EXTRA_DIST = cm-prp-dispatch.h
+ lib_LTLIBRARIES = libcm.la $(am__append_1)
+ libcm_la_LDFLAGS = -version-info 2:1:1
+ libcm_la_SOURCES = cm.h cm-arith.h cm-impl.h get_version.c \
+--- /dev/null
++++ b/lib/cm-prp-dispatch.h
+@@ -0,0 +1,42 @@
++/* Ordered probable-prime tests for the ECPP downrun.
++   SPDX-License-Identifier: GPL-3.0-or-later */
++
++#ifndef CM_PRP_DISPATCH_H
++#define CM_PRP_DISPATCH_H
++
++/* All workers are idle on entry. Return the first successful position
++   in the sorted array c, or no if all tests fail. A worker echoes the
++   absolute position, even for the last, possibly incomplete batch. */
++static int cm_prp_dispatch (mpz_t **c, int no, bool dynamic, int *counter,
++   double *elapsed)
++{
++   MPI_Status status;
++   int rank, job, next = 0, pending = 0, best = no;
++   double t_worker;
++
++   while (next < best || pending > 0) {
++      while (next < best && (rank = cm_mpi_queue_pop ()) != -1) {
++         cm_mpi_submit_is_prime (rank, next, c [next][0]);
++         next++;
++         pending++;
++      }
++
++      /* By default wait for the whole batch. In dynamic mode refill each
++         free slot immediately. Once a test succeeds, stop submitting, but
++         drain all replies since a smaller candidate may still succeed. */
++      do {
++         MPI_Recv (&job, 1, MPI_INT, MPI_ANY_SOURCE, MPI_ANY_TAG,
++            MPI_COMM_WORLD, &status);
++         rank = status.MPI_SOURCE;
++         if (cm_mpi_get_is_prime (rank, &t_worker) && job < best)
++            best = job;
++         *elapsed += t_worker;
++         cm_mpi_queue_push (rank);
++         pending--;
++      } while (!dynamic && pending > 0);
++   }
++   *counter = next;
++   return best;
++}
++
++#endif
+--- a/lib/curve.c
++++ b/lib/curve.c
+@@ -33,6 +33,8 @@
+    bool *P_infty, mpz_srcptr m, mpz_srcptr a, mpz_srcptr p);
+ static void elliptic_curve_random (mpz_ptr P_x, mpz_ptr P_y,
+    mpz_srcptr cofactor, mpz_srcptr a, mpz_srcptr b, mpz_srcptr p);
++static bool ecpp_scaled_point (mpz_ptr x, mpz_ptr y, mpz_ptr a, mpz_ptr b,
++   mpz_srcptr cofactor, mpz_srcptr A, mpz_srcptr B, mpz_srcptr p);
+ static bool curve_is_crypto (mpz_ptr l, mpz_ptr c, mpz_srcptr n,
+    int_cl_t d, mpz_srcptr p, bool verbose);
+ 
+@@ -497,6 +499,62 @@
+ 
+ /*****************************************************************************/
+ 
++static bool ecpp_scaled_point (mpz_ptr x, mpz_ptr y, mpz_ptr a, mpz_ptr b,
++   mpz_srcptr cofactor, mpz_srcptr A, mpz_srcptr B, mpz_srcptr p)
++   /* ECPP can certify an isomorphic model of the selected twist. For
++      r = u^3 + A*u + B a nonzero square, the change of variables
++      (x,y) -> (r*x, r*sqrt(r)*y) maps (u,sqrt(r)) to (r*u,r^2)
++      on the curve with coefficients a=A*r^2, b=B*r^3. This avoids
++      computing sqrt(r). Keep A and B unchanged throughout the search. */
++{
++   mpz_t r;
++   unsigned long int u;
++   bool infty, ok = false;
++
++   mpz_init (r);
++   /* Limit the fast path so that a failed search falls back to the
++      original construction. The small bound also keeps u^3 in a word. */
++   for (u = 1; u <= 64; u++) {
++      mpz_mul_ui (r, A, u);
++      mpz_add (r, r, B);
++      mpz_add_ui (r, r, u * u * u);
++      mpz_mod (r, r, p);
++      if (mpz_jacobi (r, p) != 1)
++         continue;
++
++      mpz_mul_ui (x, r, u);
++      mpz_mod (x, x, p);
++      mpz_mul (y, r, r);
++      mpz_mod (y, y, p);
++      mpz_mul (a, A, y);
++      mpz_mod (a, a, p);
++      mpz_mul (b, B, y);
++      mpz_mod (b, b, p);
++      mpz_mul (b, b, r);
++      mpz_mod (b, b, p);
++
++      infty = false;
++      elliptic_curve_multiply (x, y, &infty, cofactor, a, p);
++      if (infty)
++         continue;
++
++      /* Check the affine point after clearing the cofactor. The caller
++         performs the same prime-order test for both constructions. */
++      mpz_mul (r, x, x);
++      mpz_add (r, r, a);
++      mpz_mod (r, r, p);
++      mpz_mul (r, r, x);
++      mpz_add (r, r, b);
++      mpz_submul (r, y, y);
++      ok = mpz_divisible_p (r, p);
++      break;
++   }
++   mpz_clear (r);
++   return ok;
++}
++
++/*****************************************************************************/
++
+ static bool curve_is_crypto (mpz_ptr l, mpz_ptr c, mpz_srcptr n,
+    int_cl_t d, mpz_srcptr p, bool verbose)
+    /* checks whether n might be a cryptographically secure cardinality for a */
+@@ -712,6 +770,10 @@
+    int    i, k, no_twists, no_j;
+    bool   ok;
+    cm_timer_t clock;
++   /* Only the ECPP caller supplies statistics. cm_curve_and_point must
++      always use the original curve model, regardless of the environment. */
++   const char *scale = stat != NULL ? getenv ("CM_ECPP_SCALE_POINT") : NULL;
++   const bool scale_point = scale != NULL && strcmp (scale, "1") == 0;
+ 
+    mpz_init (tmp);
+    mpz_init (e);
+@@ -809,9 +871,12 @@
+ 
+       /* Go through the twists and look for a suitable curve. */
+       for (k = 0; k < no_twists && !ok; k++) {
+-         mpz_set (a, A [k]);
+-         mpz_set (b, B [k]);
+-         elliptic_curve_random (P_x, P_y, co, a, b, p);
++         if (!scale_point || !ecpp_scaled_point (P_x, P_y, a, b, co,
++               A [k], B [k], p)) {
++            mpz_set (a, A [k]);
++            mpz_set (b, B [k]);
++            elliptic_curve_random (P_x, P_y, co, a, b, p);
++         }
+          mpz_set (x, P_x);
+          mpz_set (y, P_y);
+          P_infty = false;
+--- a/lib/ecpp.c
++++ b/lib/ecpp.c
+@@ -22,6 +22,9 @@
+ */
+ 
+ #include "cm-impl.h"
++#ifdef WITH_MPI
++#include "cm-prp-dispatch.h"
++#endif
+ 
+ static void compute_h (unsigned int *h, uint_cl_t Dmax, const char* tmpdir,
+    cm_stat_t stat);
+@@ -899,15 +902,11 @@
+    int i;
+    cm_timer_t timer;
+    int counter;
+-#ifndef WITH_MPI
+    int index;
+-#else
+-   int *index;
+-   int batch, max_i;
+-   int j;
+-   MPI_Status status;
+-   int size, rank, job;
+-   double t, t_worker;
++#ifdef WITH_MPI
++   const char *dynamic = getenv ("CM_ECPP_MPI_DYNAMIC");
++   int best;
++   double t;
+ #endif
+ 
+    res = 0;
+@@ -960,42 +959,19 @@
+    stat->counter [3] += counter;
+    cm_timer_stop (stat->timer [3]);
+ #else
+-   /* Let each worker do one primality test at a time; stop as soon as one
+-      of the workers finds a prime, then keep the first one in case several
+-      workers identify a prime in one batch. */
+    t = cm_timer_get (stat->timer [3]);
+    cm_timer_continue (stat->timer [3]);
+-   MPI_Comm_size (MPI_COMM_WORLD, &size);
+-   batch = size - 1;
+-   index = (int *) malloc (batch * sizeof (int));
+-   for (j = 0; j < batch; j++)
+-      index [j] = -1;
+-   max_i = (no + batch - 1) / batch;
+-   for (i = 0; res == 0 && i < max_i; i++) {
+-      if (i == max_i - 1)
+-         batch = no - i * batch;
+-      for (j = 0; j < batch; j++)
+-         cm_mpi_submit_is_prime (j + 1, j, c [j + i * batch][0]);
+-      for (j = 0; j < batch; j++) {
+-         MPI_Recv (&job, 1, MPI_INT, MPI_ANY_SOURCE, MPI_ANY_TAG,
+-               MPI_COMM_WORLD, &status);
+-         rank = status.MPI_SOURCE;
+-         if (cm_mpi_get_is_prime (rank, &t_worker))
+-            index [job] = mpz_get_ui (c [job + i * batch][1]);
+-         t += t_worker;
+-      }
+-      for (j = 0; res == 0 && j < batch; j++)
+-         if (index [j] != -1) {
+-            res = d [index [j]];
+-            mpz_set (n, card [index [j]]);
+-            mpz_set (l, l_list [index [j]]);
+-         }
+-      counter += batch;
++   best = cm_prp_dispatch (c, no, dynamic && !strcmp (dynamic, "1"),
++      &counter, &t);
++   if (best < no) {
++      index = mpz_get_ui (c [best][1]);
++      res = d [index];
++      mpz_set (n, card [index]);
++      mpz_set (l, l_list [index]);
+    }
+    stat->counter [3] += counter;
+    cm_timer_stop (stat->timer [3]);
+    stat->timer [3]->elapsed = t;
+-   free (index);
+ #endif
+ 
+    cm_timer_stop (timer);
+@@ -1272,6 +1248,16 @@
+ 
+ /*****************************************************************************/
+ 
++#ifndef WITH_MPI
++/* Keep the upstream rule, but optionally evaluate it for the current
++   prime. This is called only above 64 bits, so the exponent is >= 10. */
++static unsigned long int serial_bound (size_t bits, unsigned int cap)
++{
++   unsigned int exponent = 3 * (unsigned int) ceil (log2 (bits)) - 11;
++   return 1ul << CM_MIN (exponent, cap);
++}
++#endif
++
+ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
+    char* tmpdir, bool onlyread, bool verbose, bool debug, cm_stat_ptr stat)
+    /* Compute the first step of the ECPP certificate; this is the downrun
+@@ -1293,9 +1279,11 @@
+ {
+    const size_t L = mpz_sizeinbase (p, 2);
+ #ifndef WITH_MPI
+-   const unsigned long int B =
+-      1ul << CM_MIN (31, (unsigned long int) (3 * ceil (log2 (L))) - 11);
+-   const unsigned int delta = (unsigned int) (log2 (B) / 2) + 1;
++   const char *mode = getenv ("CM_ECPP_ADAPTIVE_B");
++   const bool adaptive = mode && !strcmp (mode, "1");
++   const char *limit = getenv ("CM_ECPP_MAX_B_BITS");
++   unsigned int cap = 31, delta;
++   unsigned long int B;
+       /* According to [FrKlMoWi04] the average factor removed by trial
+          division up to B, assuming that what remains is prime, is B;
+          we impose half of this number of bits as the minimal gain. */
+@@ -1364,6 +1352,19 @@
+       cm_timer_continue (stat->timer [7]);
+ 
+       if (mpz_sizeinbase (N, 2) > 64) {
++#ifndef WITH_MPI
++         if (limit) {
++            if (strlen (limit) != 2 || strspn (limit, "0123456789") != 2
++                || atoi (limit) < 20 || atoi (limit) > 31) {
++               fprintf (stderr, "CM_ECPP_MAX_B_BITS must be 20..31.\n");
++               exit (1);
++            }
++            cap = (unsigned int) atoi (limit);
++         }
++         /* On resume, start directly in the band of the next link. */
++         B = serial_bound (adaptive ? mpz_sizeinbase (N, 2) : L, cap);
++         delta = (unsigned int) (log2 (B) / 2) + 1;
++#endif
+          /* Precompute class numbers. */
+          h = (unsigned int *) malloc ((Dmax / 2) * sizeof (unsigned int));
+          if (h == NULL) {
+@@ -1383,7 +1384,7 @@
+          /* Precompute primorial for trial division. */
+ #ifndef WITH_MPI
+          mpz_init (primorialB);
+-         cm_timer_start (stat->timer [6]);
++         cm_timer_continue (stat->timer [6]);
+          mpz_primorial_ui (primorialB, B);
+          cm_timer_stop (stat->timer [6]);
+ #else
+@@ -1410,6 +1411,24 @@
+ 
+          t_old = 0;
+          while (mpz_sizeinbase (N, 2) > 64) {
++#ifndef WITH_MPI
++            if (adaptive) {
++               unsigned long int next_B = serial_bound (mpz_sizeinbase (N, 2), cap);
++               if (B != next_B) {
++                  /* The descent is strict, so each band is built at most
++                     once. Retain the full discriminant search space. */
++                  B = next_B;
++                  delta = (unsigned int) (log2 (B) / 2) + 1;
++                  cm_timer_continue (stat->timer [6]);
++                  mpz_clear (primorialB);
++                  mpz_init (primorialB);
++                  mpz_primorial_ui (primorialB, B);
++                  cm_timer_stop (stat->timer [6]);
++                  if (verbose)
++                     printf ("Adaptive B=%lu, delta=%u at step %d\n", B, delta, *depth);
++               }
++            }
++#endif
+             c = (mpz_t**) realloc (c, (*depth + 1) * sizeof (mpz_t *));
+             c [*depth] = (mpz_t *) malloc (4 * sizeof (mpz_t));
+             for (i = 0; i < 4; i++)
+--- a/lib/mpi.c
++++ b/lib/mpi.c
+@@ -168,6 +168,21 @@
+ 
+ /*****************************************************************************/
+ 
++/* The coordinator selects one interval size for all workers. The old
++   on-disk primorial format is only valid for 29-bit intervals. */
++static int mpi_primorial_bits (void)
++{
++   const char *s = getenv ("CM_ECPP_MPI_B_BITS");
++   if (!s)
++      return 29;
++   if (strlen (s) != 2 || s [0] != '2' || s [1] < '0' || s [1] > '9') {
++      fprintf (stderr, "CM_ECPP_MPI_B_BITS must be 20..29.\n");
++      MPI_Abort (MPI_COMM_WORLD, 1);
++      return 29;
++   }
++   return atoi (s);
++}
++
+ unsigned long int cm_mpi_compute_B ()
+ {
+    int size, m;
+@@ -175,7 +190,7 @@
+    MPI_Comm_size (MPI_COMM_WORLD, &size);
+    m = mpi_compute_split_m ();
+ 
+-   return (1ul << 29) * ((size - 1) / m);
++   return (1ul << mpi_primorial_bits ()) * ((size - 1) / m);
+ }
+ 
+ /*****************************************************************************/
+@@ -320,12 +335,15 @@
+    /* Submit the job of computing primorials to all workers. */
+ {
+    int size, rank;
+-   int len;
++   int len, bits = mpi_primorial_bits ();
+ 
+    MPI_Comm_size (MPI_COMM_WORLD, &size);
+    for (rank = 1; rank < size; rank++)
+       MPI_Send (&rank, 1, MPI_INT, rank, MPI_TAG_JOB_PRIMORIAL,
+          MPI_COMM_WORLD);
++   MPI_Bcast (&bits, 1, MPI_INT, 0, MPI_COMM_WORLD);
++   if (bits != 29)
++      tmpdir = NULL;
+    len = (tmpdir ? strlen (tmpdir) + 1 : 0); /* +1 for trailing \0 */
+    MPI_Bcast (&len, 1, MPI_INT, 0, MPI_COMM_WORLD);
+    if (tmpdir)
+@@ -597,7 +615,7 @@
+    mpz_t *qroot;
+ 
+    /* Primorial. */
+-   int len;
++   int len, bits;
+    char *tmpdir;
+    mpz_t prim;
+    bool read;
+@@ -707,6 +725,7 @@
+          break;
+       case MPI_TAG_JOB_PRIMORIAL:
+          cm_timer_start (stat->timer [0]);
++         MPI_Bcast (&bits, 1, MPI_INT, 0, MPI_COMM_WORLD);
+          MPI_Bcast (&len, 1, MPI_INT, 0, MPI_COMM_WORLD);
+          if (len > 0) {
+             tmpdir = (char *) malloc (len * sizeof (char));
+@@ -719,10 +738,8 @@
+             each of which is handled by the workers behind one of the
+             split_comm. If split_size denotes the size of the communicator
+             exluding rank 0 (that is, split_size = floor ((size - 1) / m)),
+-            then each worker inside chooses an interval of 2^29 and thus
+-            handles a product of value about exp (2^29), or 100MB.
+-            Currently this implies that the effective value of B is
+-            split_size * 2^29 = floor ((size - 1) / m) * 2^29.
++            then each worker handles a prime interval of width 2^bits
++            and the effective value of B is split_size * 2^bits.
+             If size - 1 is not divisible by m, the last few workers
+             do not take part in the computation. */
+          if (tree_rank >= 1) {
+@@ -732,8 +749,8 @@
+                read = false;
+             if (!read)
+                cm_pari_prime_product (prim,
+-                  ((unsigned long int) tree_rank - 1) << 29,
+-                  ((unsigned long int) tree_rank)     << 29);
++                  ((unsigned long int) tree_rank - 1) << bits,
++                  ((unsigned long int) tree_rank)     << bits);
+             if (tmpdir && !read && rank == tree_rank)
+                /* Let only the workers in the first communicator write
+                   the primorial to disk. */
+--- a/tests/Makefile.am
++++ b/tests/Makefile.am
+@@ -10,3 +10,4 @@
+ 
+ TESTS_ENVIRONMENT = $(VALGRIND)
+ TESTS = $(check_PROGRAMS)
++EXTRA_DIST = tprpdispatch.c test_scaled_point.py
+--- a/tests/Makefile.in
++++ b/tests/Makefile.in
+@@ -530,6 +530,7 @@
+ LDADD = $(top_builddir)/lib/libcm.la
+ TESTS_ENVIRONMENT = $(VALGRIND)
+ TESTS = $(check_PROGRAMS)
++EXTRA_DIST = tprpdispatch.c test_scaled_point.py
+ all: all-am
+ 
+ .SUFFIXES:
+--- /dev/null
++++ b/tests/test_scaled_point.py
+@@ -0,0 +1,77 @@
++"""Replay fixed ECPP phase-1 rows with and without CM_ECPP_SCALE_POINT.
++
++Run with python3 tests/test_scaled_point.py /path/to/ecpp /path/to/gp
++"""
++
++import json
++import os
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++
++
++# (p, D, cardinality, next prime). The second case is the certificate in
++# doc/cm.texi, exercising both exceptional j-invariants. The first uses
++# p = 4294967912^2 + 7 and trace 2*4294967912 with an ordinary j-invariant.
++CHAINS = [
++    [(18446749365109639751, -7, 18446749356519703928, 2305843669564962991)],
++    [
++        (10**31 + 33, -4, 10000000000000005882759018432068, 826200196239071096737717),
++        (826200196239071096737717, -3, 826200196238403498810652, 901965279736248361147),
++        (901965279736248361147, -3, 901965279681846971868, 7636116990373),
++    ],
++]
++
++
++def replay(ecpp, gp, chain, mode):
++    env = os.environ.copy()
++    env.pop("CM_ECPP_TMPDIR", None)
++    env.pop("CM_ECPP_SCALE_POINT", None)
++    if mode is not None:
++        env["CM_ECPP_SCALE_POINT"] = mode
++    with tempfile.TemporaryDirectory() as work:
++        path = Path(work) / "proof"
++        # CM 0.4.4 stores four counters and eight pairs of timers per row.
++        path.with_suffix(".cert1").write_text("".join(
++            "%d\n%d\n%d\n%d\n" % row + "0 " * 20 + "\n\n" for row in chain
++        ))
++        subprocess.run(
++            [ecpp, "-2", "-n", str(chain[0][0]), "-f", str(path)],
++            env=env, check=True, timeout=60,
++        )
++        cert = json.loads(path.read_text())
++    if len(cert) != len(chain):
++        raise AssertionError("Unexpected certificate depth")
++    for (p, _, order, q), row in zip(chain, cert):
++        if row[:3] != [p, p + 1 - order, order // q]:
++            raise AssertionError("Unexpected ECPP descent")
++    result = subprocess.run(
++        [gp, "-fq"], input="print(primecertisvalid(%s))\n" % cert,
++        stdout=subprocess.PIPE, text=True, check=True, timeout=60,
++    )
++    if result.stdout.strip() != "1":
++        raise AssertionError("PARI/GP rejected the certificate")
++    return cert
++
++
++def main(ecpp, gp):
++    for chain in CHAINS:
++        original = replay(ecpp, gp, chain, None)
++        if original != replay(ecpp, gp, chain, "0"):
++            raise AssertionError("Disabled mode changed the certificate")
++        scaled = replay(ecpp, gp, chain, "1")
++        if original == scaled:
++            raise AssertionError("The scaled point path was not exercised")
++        for (p, _, _, a, (x, y)), (_, _, _, A, (X, Y)) in zip(original, scaled):
++            # The scale r = X/x must preserve the twist and map the point
++            # after multiplying by the cofactor, up to the sign of y.
++            r = X * pow(x, -1, p) % p
++            if (pow(r, (p - 1) // 2, p) != 1 or (A - a*r*r) % p
++                    or (Y*Y - y*y*r**3) % p):
++                raise AssertionError("Unexpected curve or point scaling")
++    print("Scaled ECPP points verified for D = -7, -4, -3")
++
++
++if __name__ == "__main__":
++    main(*sys.argv[1:])
+--- /dev/null
++++ b/tests/tprpdispatch.c
+@@ -0,0 +1,107 @@
++/* Test the ECPP dispatcher with out-of-order worker replies, without MPI.
++   SPDX-License-Identifier: GPL-3.0-or-later */
++
++#undef NDEBUG
++#include <assert.h>
++#include <stdbool.h>
++
++enum { WORKERS = 4, CANDIDATES = 10 };
++typedef int mpz_t [1];
++typedef struct { int MPI_SOURCE; } MPI_Status;
++enum { MPI_INT, MPI_ANY_SOURCE, MPI_ANY_TAG, MPI_COMM_WORLD };
++
++static int queue [WORKERS], idle, task [WORKERS + 1], sent, received;
++static int first, second;
++static bool found;
++
++static int cm_mpi_queue_pop (void)
++{
++   return idle ? queue [--idle] : -1;
++}
++
++static void cm_mpi_queue_push (int rank)
++{
++   assert (idle < WORKERS && task [rank] == -1);
++   queue [idle++] = rank;
++}
++
++static void cm_mpi_submit_is_prime (int rank, int job, const int *value)
++{
++   assert (rank >= 1 && rank <= WORKERS && task [rank] == -1);
++   assert (!found && job == sent && *value == 100 + job);
++   task [rank] = job;
++   sent++;
++}
++
++/* Finish the newest test first, leaving earlier jobs in flight. */
++static void MPI_Recv (int *job, int count, int type, int source, int tag,
++   int comm, MPI_Status *status)
++{
++   int rank;
++   assert (count == 1 && type == MPI_INT && source == MPI_ANY_SOURCE);
++   assert (tag == MPI_ANY_TAG && comm == MPI_COMM_WORLD);
++   *job = -1;
++   for (rank = 1; rank <= WORKERS; rank++)
++      if (task [rank] > *job) {
++         *job = task [rank];
++         status->MPI_SOURCE = rank;
++      }
++   assert (*job >= 0);
++}
++
++static bool cm_mpi_get_is_prime (int rank, double *elapsed)
++{
++   int job = task [rank];
++   bool success = job == first || job == second;
++   assert (job >= 0);
++   task [rank] = -1;
++   *elapsed = 1.0;
++   received++;
++   found |= success;
++   return success;
++}
++
++#include "../lib/cm-prp-dispatch.h"
++
++static void run (bool dynamic, int workers, int no, int a, int b, int expected)
++{
++   mpz_t values [CANDIDATES], *c [CANDIDATES];
++   int i, best, counter, mask = 0;
++   double elapsed = 3.0;
++
++   sent = received = idle = 0;
++   first = a;
++   second = b;
++   found = false;
++   for (i = 1; i <= WORKERS; i++)
++      task [i] = -1;
++   for (i = 1; i <= workers; i++)
++      cm_mpi_queue_push (i);
++   for (i = 0; i < no; i++) {
++      values [i][0] = 100 + i;
++      c [i] = &values [i];
++   }
++   best = cm_prp_dispatch (c, no, dynamic, &counter, &elapsed);
++   assert (best == (a < 0 ? no : a));
++   assert (sent == expected && received == sent && counter == sent);
++   assert (elapsed == 3.0 + sent && idle == workers);
++   while (idle)
++      mask |= 1 << (cm_mpi_queue_pop () - 1);
++   assert (mask == (1 << workers) - 1);
++}
++
++int main (void)
++{
++   int mode;
++   for (mode = 0; mode <= 1; mode++) {
++      run (mode, 4, 0, -1, -1, 0);
++      run (mode, 1, 3, 1, -1, 2);
++      run (mode, 4, 2, 0, 1, 2);
++      run (mode, 4, 8, -1, -1, 8);
++      /* Only the last candidate passes in the short final batch. */
++      run (mode, 4, 10, 9, -1, 10);
++      /* Dynamic mode finds 4 before 1. Both must choose 1. */
++      run (mode, 4, 10, 1, 4, mode ? 5 : 4);
++   }
++   return 0;
++}

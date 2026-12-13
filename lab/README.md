@@ -1,0 +1,63 @@
+# Lokalne eksperymenty z CM 0.4.4 na Macu
+
+[Wyniki i interpretacja](RESULTS.md) · [Pomiary CSV](results.csv) · [Łatka do czystego CM](cm-0.4.4-local.patch)
+
+Katalog główny zawiera zmienione źródła. Skrypt przygotowujący tworzy lokalną kopię wydania w `.cm-lab/upstream`. W tym repozytorium zmiany są już zastosowane. Historyczna łatka z pierwszej serii obejmuje kod i testy w `lib/` i `tests/`. Można ją nałożyć jeden raz w osobnym katalogu z oryginalnym CM 0.4.4. Skrypty i dane z `lab/` są osobne. Wszystkie polecenia poniżej zakładają katalog główny projektu. Dane wejściowe są lokalne i zdefiniowane w `lab/bench.py`.
+
+## Uruchomienie na tym Macu
+
+Po sklonowaniu wykonaj najpierw kroki z sekcji [Budowa i testy](#budowa-i-testy). Po przygotowaniu obu wersji nowy pomiar można wykonać tak
+
+```sh
+python3 -B lab/bench.py porownanie-01 --cases m2203 m3217 --profiles reference fast24 fast25 --repeat 2
+python3 -B lab/report.py porownanie-01 > .cm-lab/logs/porownanie-01.csv
+```
+
+Każde uruchomienie wymaga nowej etykiety, żeby uniknąć przypadkowego wznowienia starego dowodu. Skrypt wykonuje próby kolejno i odwraca kolejność profili co drugie powtórzenie. Wyniki, logi, dane wejściowe, sumy SHA-256 i certyfikaty trafiają do `.cm-lab/runs/<etykieta>/<liczba>-<profil>-<powtórzenie>/`.
+
+Lokalny test obu kolejek MPI zajmuje osiem procesów, w tym koordynatora. Skrypt wskazuje wyłącznie localhost i komunikację danych przez pamięć współdzieloną. Open MPI wymaga możliwości otwarcia lokalnych gniazd. Przy ośmiu procesach nie uruchamiaj równolegle kolejnego testu ani kompilacji, aby zachować łączny limit.
+
+```sh
+python3 -B lab/bench.py kolejki-01 --ranks 8 --cases p1001 --profiles fixed24 dynamic24
+```
+
+Do pomiaru samej drugiej fazy użyj ukończonego pliku pierwszej fazy danej liczby. Skrypt skopiuje go do nowego katalogu i sprawdzi, czy jego zawartość pozostała identyczna.
+
+```sh
+python3 -B lab/bench.py punkty-01 --cases m2203 --profiles control scaled --repeat 3 \
+    --replay .cm-lab/runs/porownanie-01/m2203-reference-1/proof.cert1
+```
+
+Poza zestawem testowym można wywołać bezpośrednio program. Dla każdej nowej liczby użyj nowej ścieżki wyjściowej. Poniższe polecenie wykonuje kontrolę CM. Dodatkową weryfikację w osobnym procesie GP wykonuje skrypt pomiarowy.
+
+```sh
+dest=$(mktemp -d "$PWD/.cm-lab/proof.XXXXXXXX") &&
+    env CM_ECPP_ADAPTIVE_B=1 CM_ECPP_MAX_B_BITS=24 CM_ECPP_SCALE_POINT=1 \
+    .cm-lab/candidate/install/bin/ecpp -v -c -n '10^1000+453' -f "$dest/proof"
+```
+
+## Warianty
+
+- `reference` używa oryginalnego algorytmu CM. `control` używa zmienionego programu bez eksperymentalnych przełączników. Obie lokalne kompilacje ograniczają PARI do jednego wątku na proces w kopii `lib/pari.c` używanej tylko do budowania.
+- `adaptive` włącza `CM_ECPP_ADAPTIVE_B=1`. Zamiast jednorazowego wyboru granicy usuwania małych czynników na podstawie początkowej liczby, program aktualizuje ją przy przejściach do krótszych liczb w łańcuchu, również po wznowieniu. Dla bieżącej długości L w bitach wyznacza wykładnik `min(limit, 3 * ceil(log2(L)) - 11)`. Zmiana B zmienia również minimalny wymagany spadek liczby bitów.
+- `cap24` i `cap25` dodatkowo ograniczają B do odpowiednio 2^24 i 2^25. `CM_ECPP_MAX_B_BITS` przyjmuje liczby 20–31, domyślnie 31. Sam limit bez adaptacji też działa.
+- `scaled` włącza `CM_ECPP_SCALE_POINT=1`. Dla niezerowej reszty kwadratowej r = u³ + Au + B nad ciałem pierwszym punkt (ru, r²) leży na izomorficznej krzywej o współczynnikach (Ar², Br³). Pozwala to ominąć pierwiastek modularny. Pozostają mnożenie przez kofaktor, sprawdzenie równania i test rzędu. Przy niepowodzeniu w najwyżej 64 próbach program wraca do pierwotnej metody. `fast24` i `fast25` łączą odpowiedni profil `cap` z `scaled`.
+- W MPI poprawka indeksu ostatniej niepełnej partii testów prawdopodobnej pierwszości działa zawsze. Dla 10 kandydatów i 4 pracowników stary kod po partiach 0–3 i 4–7 ponownie wysyłał 4–5 zamiast 8–9. Teraz każdy kandydat ma stały indeks. `CM_ECPP_MPI_DYNAMIC=1` pozwala wysyłać kolejne zadania bez czekania na całą partię. Wynik odpowiada najmniejszemu poprawnemu indeksowi po zebraniu odpowiedzi.
+- `fixed24` i `dynamic24` ustawiają `CM_ECPP_MPI_B_BITS=24` i różnią się kolejką. W MPI parametr 20–29 określa szerokość przedziału na pracownika jako potęgę dwójki, domyślnie 29. Efektywne B to ta szerokość razy liczba pracowników w grupie. W lokalnych testach każdy pracownik ma własną grupę. Poza domyślnym wykładnikiem 29 program omija stary dyskowy bufor iloczynów liczb pierwszych. Warianty MPI w tej serii nie stosują adaptacji ani skalowania punktu.
+
+## Budowa i testy
+
+Wymagane są narzędzia wiersza poleceń Apple, Python 3, Homebrew oraz pakiety `gmp mpfr libmpc pari flint open-mpi prrte`. Skrypty używają `/opt/homebrew` lub wartości `BREW_PREFIX`. Przygotowanie pobiera brakujące archiwa MPFRCX 0.6.3 i CM 0.4.4 z serwera projektu i weryfikuje je przez SHA-256. Istniejąca kopia oryginału pozostaje bez zmian. W świeżym klonie skrypt budujący korzysta z plików wygenerowanych przez Autotools dla wersji 0.4.4. Zmiany w konfiguracji budowy wykraczające poza wpisy EXTRA_DIST wymagają ponownego wygenerowania plików przez `autoreconf -fi`. MPFRCX jest instalowany w `.cm-lab/prefix`. Liczbę zadań kompilacji można ograniczyć zmienną `CM_BUILD_JOBS` od 1 do 8.
+
+```sh
+lab/prepare-mac.sh
+lab/build-mac.sh reference
+lab/build-mac.sh candidate
+make -C .cm-lab/reference -j8 check
+make -C .cm-lab/candidate -j8 check
+python3 -B lab/test-local.py
+```
+
+Testy dodatkowe sprawdzają kolejność wyników MPI, niepełną partię, konstrukcję punktów dla wyróżników −7, −3 i −4, wznowienie na granicy 1024 bitów, błędne limity B oraz odrzucenie zmienionego certyfikatu lub niezgodnej liczby. Osobno sprawdzono na czystej kopii zastosowanie łatki, kompilację, `make check` i obecność nowych plików w `make dist`.
+
+Na komputerze użytym w pierwszej serii Homebrew doinstalował brakujące biblioteki i zależności oraz zaktualizował libevent z 2.1.12_1 do 2.1.13_1. Przy łączeniu pakietu PRRTE wystąpił konflikt strony podręcznika `pterm.1` z PuTTY. Plik PuTTY został zachowany. Skrypty odwołują się bezpośrednio do katalogu `opt/prrte/bin`. Linker ostrzegał o wersji docelowej macOS 26.1 przy bibliotekach dla 27.0. Testy dotyczą macOS 27.2.1 na tym komputerze.
