@@ -1,6 +1,7 @@
 AM_CFLAGS=-std=c99
 
 include_HEADERS = cm.h cm-arith.h
+EXTRA_DIST = cm-prp-dispatch.h
 
 lib_LTLIBRARIES = libcm.la
 if MPI

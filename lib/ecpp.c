@@ -22,6 +22,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 */
 
 #include "cm-impl.h"
+#ifdef WITH_MPI
+#include "cm-prp-dispatch.h"
+#endif
 
 static void compute_h (unsigned int *h, uint_cl_t Dmax, const char* tmpdir,
    cm_stat_t stat);
@@ -899,15 +902,11 @@ static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
    int i;
    cm_timer_t timer;
    int counter;
-#ifndef WITH_MPI
    int index;
-#else
-   int *index;
-   int batch, max_i;
-   int j;
-   MPI_Status status;
-   int size, rank, job;
-   double t, t_worker;
+#ifdef WITH_MPI
+   const char *dynamic = getenv ("CM_ECPP_MPI_DYNAMIC");
+   int best;
+   double t;
 #endif
 
    res = 0;
@@ -960,42 +959,19 @@ static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
    stat->counter [3] += counter;
    cm_timer_stop (stat->timer [3]);
 #else
-   /* Let each worker do one primality test at a time; stop as soon as one
-      of the workers finds a prime, then keep the first one in case several
-      workers identify a prime in one batch. */
    t = cm_timer_get (stat->timer [3]);
    cm_timer_continue (stat->timer [3]);
-   MPI_Comm_size (MPI_COMM_WORLD, &size);
-   batch = size - 1;
-   index = (int *) malloc (batch * sizeof (int));
-   for (j = 0; j < batch; j++)
-      index [j] = -1;
-   max_i = (no + batch - 1) / batch;
-   for (i = 0; res == 0 && i < max_i; i++) {
-      if (i == max_i - 1)
-         batch = no - i * batch;
-      for (j = 0; j < batch; j++)
-         cm_mpi_submit_is_prime (j + 1, j, c [j + i * batch][0]);
-      for (j = 0; j < batch; j++) {
-         MPI_Recv (&job, 1, MPI_INT, MPI_ANY_SOURCE, MPI_ANY_TAG,
-               MPI_COMM_WORLD, &status);
-         rank = status.MPI_SOURCE;
-         if (cm_mpi_get_is_prime (rank, &t_worker))
-            index [job] = mpz_get_ui (c [job + i * batch][1]);
-         t += t_worker;
-      }
-      for (j = 0; res == 0 && j < batch; j++)
-         if (index [j] != -1) {
-            res = d [index [j]];
-            mpz_set (n, card [index [j]]);
-            mpz_set (l, l_list [index [j]]);
-         }
-      counter += batch;
+   best = cm_prp_dispatch (c, no, dynamic && !strcmp (dynamic, "1"),
+      &counter, &t);
+   if (best < no) {
+      index = mpz_get_ui (c [best][1]);
+      res = d [index];
+      mpz_set (n, card [index]);
+      mpz_set (l, l_list [index]);
    }
    stat->counter [3] += counter;
    cm_timer_stop (stat->timer [3]);
    stat->timer [3]->elapsed = t;
-   free (index);
 #endif
 
    cm_timer_stop (timer);
@@ -1272,6 +1248,16 @@ static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
 
 /*****************************************************************************/
 
+#ifndef WITH_MPI
+/* Keep the upstream rule, but optionally evaluate it for the current
+   prime. This is called only above 64 bits, so the exponent is >= 10. */
+static unsigned long int serial_bound (size_t bits, unsigned int cap)
+{
+   unsigned int exponent = 3 * (unsigned int) ceil (log2 (bits)) - 11;
+   return 1ul << CM_MIN (exponent, cap);
+}
+#endif
+
 static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
    char* tmpdir, bool onlyread, bool verbose, bool debug, cm_stat_ptr stat)
    /* Compute the first step of the ECPP certificate; this is the downrun
@@ -1293,9 +1279,11 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
 {
    const size_t L = mpz_sizeinbase (p, 2);
 #ifndef WITH_MPI
-   const unsigned long int B =
-      1ul << CM_MIN (31, (unsigned long int) (3 * ceil (log2 (L))) - 11);
-   const unsigned int delta = (unsigned int) (log2 (B) / 2) + 1;
+   const char *mode = getenv ("CM_ECPP_ADAPTIVE_B");
+   const bool adaptive = mode && !strcmp (mode, "1");
+   const char *limit = getenv ("CM_ECPP_MAX_B_BITS");
+   unsigned int cap = 31, delta;
+   unsigned long int B;
       /* According to [FrKlMoWi04] the average factor removed by trial
          division up to B, assuming that what remains is prime, is B;
          we impose half of this number of bits as the minimal gain. */
@@ -1364,6 +1352,19 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
       cm_timer_continue (stat->timer [7]);
 
       if (mpz_sizeinbase (N, 2) > 64) {
+#ifndef WITH_MPI
+         if (limit) {
+            if (strlen (limit) != 2 || strspn (limit, "0123456789") != 2
+                || atoi (limit) < 20 || atoi (limit) > 31) {
+               fprintf (stderr, "CM_ECPP_MAX_B_BITS must be 20..31.\n");
+               exit (1);
+            }
+            cap = (unsigned int) atoi (limit);
+         }
+         /* On resume, start directly in the band of the next link. */
+         B = serial_bound (adaptive ? mpz_sizeinbase (N, 2) : L, cap);
+         delta = (unsigned int) (log2 (B) / 2) + 1;
+#endif
          /* Precompute class numbers. */
          h = (unsigned int *) malloc ((Dmax / 2) * sizeof (unsigned int));
          if (h == NULL) {
@@ -1383,7 +1384,7 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
          /* Precompute primorial for trial division. */
 #ifndef WITH_MPI
          mpz_init (primorialB);
-         cm_timer_start (stat->timer [6]);
+         cm_timer_continue (stat->timer [6]);
          mpz_primorial_ui (primorialB, B);
          cm_timer_stop (stat->timer [6]);
 #else
@@ -1410,6 +1411,24 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
 
          t_old = 0;
          while (mpz_sizeinbase (N, 2) > 64) {
+#ifndef WITH_MPI
+            if (adaptive) {
+               unsigned long int next_B = serial_bound (mpz_sizeinbase (N, 2), cap);
+               if (B != next_B) {
+                  /* The descent is strict, so each band is built at most
+                     once. Retain the full discriminant search space. */
+                  B = next_B;
+                  delta = (unsigned int) (log2 (B) / 2) + 1;
+                  cm_timer_continue (stat->timer [6]);
+                  mpz_clear (primorialB);
+                  mpz_init (primorialB);
+                  mpz_primorial_ui (primorialB, B);
+                  cm_timer_stop (stat->timer [6]);
+                  if (verbose)
+                     printf ("Adaptive B=%lu, delta=%u at step %d\n", B, delta, *depth);
+               }
+            }
+#endif
             c = (mpz_t**) realloc (c, (*depth + 1) * sizeof (mpz_t *));
             c [*depth] = (mpz_t *) malloc (4 * sizeof (mpz_t));
             for (i = 0; i < 4; i++)

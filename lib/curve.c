@@ -33,6 +33,8 @@ static void elliptic_curve_multiply (mpz_ptr P_x, mpz_ptr P_y,
    bool *P_infty, mpz_srcptr m, mpz_srcptr a, mpz_srcptr p);
 static void elliptic_curve_random (mpz_ptr P_x, mpz_ptr P_y,
    mpz_srcptr cofactor, mpz_srcptr a, mpz_srcptr b, mpz_srcptr p);
+static bool ecpp_scaled_point (mpz_ptr x, mpz_ptr y, mpz_ptr a, mpz_ptr b,
+   mpz_srcptr cofactor, mpz_srcptr A, mpz_srcptr B, mpz_srcptr p);
 static bool curve_is_crypto (mpz_ptr l, mpz_ptr c, mpz_srcptr n,
    int_cl_t d, mpz_srcptr p, bool verbose);
 
@@ -497,6 +499,62 @@ static void elliptic_curve_random (mpz_ptr P_x, mpz_ptr P_y,
 
 /*****************************************************************************/
 
+static bool ecpp_scaled_point (mpz_ptr x, mpz_ptr y, mpz_ptr a, mpz_ptr b,
+   mpz_srcptr cofactor, mpz_srcptr A, mpz_srcptr B, mpz_srcptr p)
+   /* ECPP can certify an isomorphic model of the selected twist. For
+      r = u^3 + A*u + B a nonzero square, the change of variables
+      (x,y) -> (r*x, r*sqrt(r)*y) maps (u,sqrt(r)) to (r*u,r^2)
+      on the curve with coefficients a=A*r^2, b=B*r^3. This avoids
+      computing sqrt(r). Keep A and B unchanged throughout the search. */
+{
+   mpz_t r;
+   unsigned long int u;
+   bool infty, ok = false;
+
+   mpz_init (r);
+   /* Limit the fast path so that a failed search falls back to the
+      original construction. The small bound also keeps u^3 in a word. */
+   for (u = 1; u <= 64; u++) {
+      mpz_mul_ui (r, A, u);
+      mpz_add (r, r, B);
+      mpz_add_ui (r, r, u * u * u);
+      mpz_mod (r, r, p);
+      if (mpz_jacobi (r, p) != 1)
+         continue;
+
+      mpz_mul_ui (x, r, u);
+      mpz_mod (x, x, p);
+      mpz_mul (y, r, r);
+      mpz_mod (y, y, p);
+      mpz_mul (a, A, y);
+      mpz_mod (a, a, p);
+      mpz_mul (b, B, y);
+      mpz_mod (b, b, p);
+      mpz_mul (b, b, r);
+      mpz_mod (b, b, p);
+
+      infty = false;
+      elliptic_curve_multiply (x, y, &infty, cofactor, a, p);
+      if (infty)
+         continue;
+
+      /* Check the affine point after clearing the cofactor. The caller
+         performs the same prime-order test for both constructions. */
+      mpz_mul (r, x, x);
+      mpz_add (r, r, a);
+      mpz_mod (r, r, p);
+      mpz_mul (r, r, x);
+      mpz_add (r, r, b);
+      mpz_submul (r, y, y);
+      ok = mpz_divisible_p (r, p);
+      break;
+   }
+   mpz_clear (r);
+   return ok;
+}
+
+/*****************************************************************************/
+
 static bool curve_is_crypto (mpz_ptr l, mpz_ptr c, mpz_srcptr n,
    int_cl_t d, mpz_srcptr p, bool verbose)
    /* checks whether n might be a cryptographically secure cardinality for a */
@@ -712,6 +770,10 @@ void cm_curve_and_point_stat (mpz_ptr a, mpz_ptr b, mpz_ptr x, mpz_ptr y,
    int    i, k, no_twists, no_j;
    bool   ok;
    cm_timer_t clock;
+   /* Only the ECPP caller supplies statistics. cm_curve_and_point must
+      always use the original curve model, regardless of the environment. */
+   const char *scale = stat != NULL ? getenv ("CM_ECPP_SCALE_POINT") : NULL;
+   const bool scale_point = scale != NULL && strcmp (scale, "1") == 0;
 
    mpz_init (tmp);
    mpz_init (e);
@@ -809,9 +871,12 @@ void cm_curve_and_point_stat (mpz_ptr a, mpz_ptr b, mpz_ptr x, mpz_ptr y,
 
       /* Go through the twists and look for a suitable curve. */
       for (k = 0; k < no_twists && !ok; k++) {
-         mpz_set (a, A [k]);
-         mpz_set (b, B [k]);
-         elliptic_curve_random (P_x, P_y, co, a, b, p);
+         if (!scale_point || !ecpp_scaled_point (P_x, P_y, a, b, co,
+               A [k], B [k], p)) {
+            mpz_set (a, A [k]);
+            mpz_set (b, B [k]);
+            elliptic_curve_random (P_x, P_y, co, a, b, p);
+         }
          mpz_set (x, P_x);
          mpz_set (y, P_y);
          P_infty = false;

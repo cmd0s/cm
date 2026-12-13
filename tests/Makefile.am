@@ -10,3 +10,4 @@ check_PROGRAMS = tcm ttwist tecpp
 
 TESTS_ENVIRONMENT = $(VALGRIND)
 TESTS = $(check_PROGRAMS)
+EXTRA_DIST = tprpdispatch.c test_scaled_point.py

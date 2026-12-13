@@ -168,6 +168,21 @@ static int mpi_compute_split_m ()
 
 /*****************************************************************************/
 
+/* The coordinator selects one interval size for all workers. The old
+   on-disk primorial format is only valid for 29-bit intervals. */
+static int mpi_primorial_bits (void)
+{
+   const char *s = getenv ("CM_ECPP_MPI_B_BITS");
+   if (!s)
+      return 29;
+   if (strlen (s) != 2 || s [0] != '2' || s [1] < '0' || s [1] > '9') {
+      fprintf (stderr, "CM_ECPP_MPI_B_BITS must be 20..29.\n");
+      MPI_Abort (MPI_COMM_WORLD, 1);
+      return 29;
+   }
+   return atoi (s);
+}
+
 unsigned long int cm_mpi_compute_B ()
 {
    int size, m;
@@ -175,7 +190,7 @@ unsigned long int cm_mpi_compute_B ()
    MPI_Comm_size (MPI_COMM_WORLD, &size);
    m = mpi_compute_split_m ();
 
-   return (1ul << 29) * ((size - 1) / m);
+   return (1ul << mpi_primorial_bits ()) * ((size - 1) / m);
 }
 
 /*****************************************************************************/
@@ -320,12 +335,15 @@ void cm_mpi_submit_primorial (char *tmpdir)
    /* Submit the job of computing primorials to all workers. */
 {
    int size, rank;
-   int len;
+   int len, bits = mpi_primorial_bits ();
 
    MPI_Comm_size (MPI_COMM_WORLD, &size);
    for (rank = 1; rank < size; rank++)
       MPI_Send (&rank, 1, MPI_INT, rank, MPI_TAG_JOB_PRIMORIAL,
          MPI_COMM_WORLD);
+   MPI_Bcast (&bits, 1, MPI_INT, 0, MPI_COMM_WORLD);
+   if (bits != 29)
+      tmpdir = NULL;
    len = (tmpdir ? strlen (tmpdir) + 1 : 0); /* +1 for trailing \0 */
    MPI_Bcast (&len, 1, MPI_INT, 0, MPI_COMM_WORLD);
    if (tmpdir)
@@ -597,7 +615,7 @@ static void mpi_worker ()
    mpz_t *qroot;
 
    /* Primorial. */
-   int len;
+   int len, bits;
    char *tmpdir;
    mpz_t prim;
    bool read;
@@ -707,6 +725,7 @@ static void mpi_worker ()
          break;
       case MPI_TAG_JOB_PRIMORIAL:
          cm_timer_start (stat->timer [0]);
+         MPI_Bcast (&bits, 1, MPI_INT, 0, MPI_COMM_WORLD);
          MPI_Bcast (&len, 1, MPI_INT, 0, MPI_COMM_WORLD);
          if (len > 0) {
             tmpdir = (char *) malloc (len * sizeof (char));
@@ -719,10 +738,8 @@ static void mpi_worker ()
             each of which is handled by the workers behind one of the
             split_comm. If split_size denotes the size of the communicator
             exluding rank 0 (that is, split_size = floor ((size - 1) / m)),
-            then each worker inside chooses an interval of 2^29 and thus
-            handles a product of value about exp (2^29), or 100MB.
-            Currently this implies that the effective value of B is
-            split_size * 2^29 = floor ((size - 1) / m) * 2^29.
+            then each worker handles a prime interval of width 2^bits
+            and the effective value of B is split_size * 2^bits.
             If size - 1 is not divisible by m, the last few workers
             do not take part in the computation. */
          if (tree_rank >= 1) {
@@ -732,8 +749,8 @@ static void mpi_worker ()
                read = false;
             if (!read)
                cm_pari_prime_product (prim,
-                  ((unsigned long int) tree_rank - 1) << 29,
-                  ((unsigned long int) tree_rank)     << 29);
+                  ((unsigned long int) tree_rank - 1) << bits,
+                  ((unsigned long int) tree_rank)     << bits);
             if (tmpdir && !read && rank == tree_rank)
                /* Let only the workers in the first communicator write
                   the primorial to disk. */
