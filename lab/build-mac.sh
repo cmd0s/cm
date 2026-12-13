@@ -26,6 +26,9 @@ mkdir -p "$build" "$work/logs"
 # Use identical PARI thread limits in the two versions, including make check.
 # Do not change the original source snapshot.
 mkdir -p "$build/src-tree"
+# Some files shipped by Autotools are read-only in the release tarball.
+# Only make our disposable copies writable before refreshing them.
+find "$build/src-tree" -type f ! -perm -0200 -exec chmod u+w {} +
 # Git omits the generated Autotools files. Reuse those from the verified
 # 0.4.4 distribution only while the build inputs are compatible.
 if [[ ! -f $src/configure ]]; then
@@ -42,7 +45,15 @@ if [[ ! -f $src/configure ]]; then
         sed -n '/^EXTRA_DIST = /p' "$src/$dir/Makefile.am" >> "$build/src-tree/$dir/Makefile.in"
     done
     cp -Rp "$dist"/{aclocal.m4,config,config.h.in,configure} "$build/src-tree/"
-    cp -p "$dist"/doc/{cm.info,stamp-vti} "$build/src-tree/doc/"
+    # Checkout mtimes are newer than the release's prebuilt manual. Reuse
+    # it only if both Texinfo inputs are byte-identical to the release.
+    if cmp -s "$src/doc/cm.texi" "$dist/doc/cm.texi" &&
+       cmp -s "$src/doc/version.texi" "$dist/doc/version.texi"; then
+        cp "$dist"/doc/{cm.info,stamp-vti} "$build/src-tree/doc/"
+    elif ! command -v makeinfo >/dev/null; then
+        echo "Install Texinfo to build the changed manual" >&2
+        exit 1
+    fi
     mkdir -p "$build/src-tree/m4"
     cp -p "$dist"/m4/l{ibtool,t*}.m4 "$build/src-tree/m4/"
 else
