@@ -10,7 +10,7 @@ import unittest
 from bench import CASES, LAB, PROFILES, ROOT, finish_gp, local_env, validate, run as full_run
 from large import choose_profile
 from paired import compare
-from report import check_phase2
+from report import check_phase2, size_bands
 
 BASE = LAB / "candidate/install/bin/ecpp"
 CLEAN = local_env()
@@ -111,13 +111,35 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "proof.cert2"
             path.write_text(last + first)
-            check_phase2(cert, path, cpu)
+            self.assertEqual(check_phase2(cert, path, cpu), {1: 2.0, 0: 0.0})
             with self.assertRaises(ValueError):
                 check_phase2(cert, path, dict(cpu, roots=0.0))
             for bad in (last, first + first, last + first.replace("11", "13")):
                 path.write_text(bad)
                 with self.assertRaises(ValueError):
                     check_phase2(cert, path, cpu)
+
+    def test_size_bands(self):
+        def link(digits, count, prp, elapsed):
+            stats = [0] * 20
+            stats[3], stats[11], stats[19] = count, prp, elapsed
+            return (("9" * digits) + "\n-3\n1\n1\n" + " ".join(map(str, stats))).encode()
+
+        trial = dict(run="test", replay_sha256="", steps=3, prp_count=10, prp_s=4.5,
+                     phase1_s=7.0, roots_cpu_s=2.0)
+        rows = [link(1001, 6, 2.5, 4), link(1000, 9, 4, 6), link(999, 10, 4.5, 7)]
+        roots = {2: 0.25, 1: 0.5, 0: 1.25}
+        self.assertEqual(size_bands(trial, rows, roots), [
+            dict(run="test", min_digits=1001, max_digits=2000, steps=1,
+                 prp_count=6, prp_s=2.5, phase1_s=4.0, roots_cpu_s=1.25),
+            dict(run="test", min_digits=1, max_digits=1000, steps=2,
+                 prp_count=4, prp_s=2.0, phase1_s=3.0, roots_cpu_s=0.75)])
+        for invalid in (dict(trial, resumed_from="old"), dict(trial, replay_sha256="hash"),
+                        dict(trial, prp_count=9), dict(trial, roots_cpu_s=3)):
+            with self.assertRaises(ValueError):
+                size_bands(invalid, rows, roots)
+        with self.assertRaises(ValueError):
+            size_bands(trial, [rows[1], rows[0], rows[2]], roots)
 
     def test_paired_report(self):
         with (ROOT / "lab/results.csv").open(newline="") as src:

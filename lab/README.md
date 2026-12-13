@@ -1,6 +1,6 @@
 # Lokalne eksperymenty z CM 0.4.4 na Macu
 
-[Pierwsza seria](RESULTS.md) · [Pomiary CSV](results.csv) · [Duże liczby na ośmiu procesach](LARGE-MPI.md) · [Łatka do czystego CM](cm-0.4.4-local.patch)
+[Pierwsza seria](RESULTS.md) · [Pomiary CSV](results.csv) · [Duże liczby na ośmiu procesach](LARGE-MPI.md) · [Weryfikacja, dyskryminanty i długie próby](CPU.md) · [Łatka do czystego CM](cm-0.4.4-local.patch)
 
 Katalog główny zawiera zmienione źródła. Skrypt przygotowujący tworzy lokalną kopię wydania w `.cm-lab/upstream`. W tym repozytorium zmiany są już zastosowane. Historyczna łatka z pierwszej serii obejmuje kod i testy w `lib/` i `tests/`. Można ją nałożyć jeden raz w osobnym katalogu z oryginalnym CM 0.4.4. Skrypty i dane z `lab/` są osobne. Wszystkie polecenia poniżej zakładają katalog główny projektu. Dane wejściowe są lokalne i zdefiniowane w `lab/bench.py`.
 
@@ -105,7 +105,10 @@ Opcja `--ranked ranked12` umożliwia porównanie łagodniejszej kary z `fixed24`
 python3 -B lab/progress.py
 python3 -B lab/progress.py duze-02
 python3 -B lab/report.py duze-02 > .cm-lab/logs/duze-02.csv
+python3 -B lab/report.py --by-size duze-02 > .cm-lab/logs/duze-02-rozmiary.csv
 ```
+
+Opcja `--by-size` dzieli koszty według liczby cyfr bieżącego p na początku kroku. Przedziały obejmują po 1000 cyfr. Liczba prób i czas testów prawdopodobnej pierwszości (PRP) pochodzą z różnic kolejnych liczników zapisanych w `proof.cert1`. Koszt CPU znajdowania pierwiastków jest przypisany do tego samego kroku według numeru w `proof.cert2`, niezależnie od kolejności zakończenia zadań MPI. Raport sprawdza zgodność sum z wynikiem całego przebiegu. Wymaga pełnych prób od początku obu faz.
 
 ### Przerwanie i odzyskiwanie
 

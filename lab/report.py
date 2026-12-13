@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Check run provenance and Primo fields, and emit the measured runs as CSV."""
 import argparse
+from collections import Counter
 import configparser
 import csv
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import statistics
@@ -66,7 +68,7 @@ def check_phase2(cert, path, cpu):
     return root_cost
 
 
-def inspect(path):
+def audit(path):
     d = json.loads(path.read_text())
     folder = path.resolve().parent
     n = CASES[d["case"]]
@@ -133,14 +135,49 @@ def inspect(path):
             high = [i for i, p in enumerate(factors) if int(p) >= 11]
             item.update(high_degree_steps=len(high),
                         high_degree_cpu_s=round(sum(roots[i] for i in high), 6))
-    return item
+    return item, rows, roots
+
+
+def inspect(path):
+    return audit(path)[0]
+
+
+def size_bands(item, rows, roots):
+    """Attribute work to the size of p before each reduction, not to the resulting q."""
+    if item["replay_sha256"] or item.get("resumed_from"):
+        raise ValueError(f"{item['run']}: size breakdown requires a full trial")
+    if len(rows) != item["steps"] or set(roots) != set(range(len(rows))):
+        raise ValueError("Mismatched phase 1 and 2 steps")
+    bands = {}
+    previous = (0, 0.0, 0.0)
+    for i, row in enumerate(rows):
+        fields = row.splitlines()
+        lower = (len(fields[0]) - 1) // 1000 * 1000 + 1
+        stats = fields[-1].split()
+        # Cumulative PRP count, PRP wall time and phase 1 wall time.
+        current = int(stats[3]), float(stats[11]), float(stats[19])
+        count, test, total = (a - b for a, b in zip(current, previous))
+        if any(not math.isfinite(x) or x < 0 for x in (count, test, total, roots[i])):
+            raise ValueError(f"{item['run']}: invalid cumulative counters at step {i}")
+        previous = current
+        bands.setdefault(lower, Counter()).update(
+            steps=1, prp_count=count, prp_s=test, phase1_s=total, roots_cpu_s=roots[i])
+    for key in ("prp_count", "prp_s", "phase1_s", "roots_cpu_s"):
+        if not math.isclose(sum(b[key] for b in bands.values()), item[key], rel_tol=0, abs_tol=1e-6):
+            raise ValueError(f"{item['run']}: inconsistent total for {key}")
+    return [dict(run=item["run"], min_digits=lo, max_digits=lo + 999,
+                 **{k: round(v, 6) for k, v in bands[lo].items()})
+            for lo in sorted(bands, reverse=True)]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--by-size", action="store_true",
+                        help="Split full trials by current number size in 1,000-digit bands")
     parser.add_argument("runs", type=Path, nargs="+")
     args = parser.parse_args()
     records = []
+    bands = []
     seen = set()
     binaries = {}
     for arg in args.runs:
@@ -152,17 +189,20 @@ def main():
             if f.resolve() in seen:
                 raise ValueError(f"Duplicated run: {f.parent}")
             seen.add(f.resolve())
-            item = inspect(f.with_name("result.json"))
+            item, rows, roots = audit(f.with_name("result.json"))
+            if args.by_size:
+                bands.extend(size_bands(item, rows, roots))
             key = (item["profile"] == "reference", item["ranks"] > 1)
             if binaries.setdefault(key, item["binary_sha256"]) != item["binary_sha256"]:
                 raise ValueError("Mixed builds of the same version. Report separately")
             records.append(item)
     if len({(r["gp_sha256"], r["platform"]) for r in records}) != 1:
         raise ValueError("Mixed platforms or GP versions. Report separately")
-    fields = list(dict.fromkeys(k for row in records for k in row))
+    output = bands if args.by_size else records
+    fields = list(dict.fromkeys(k for row in output for k in row))
     writer = csv.DictWriter(sys.stdout, fieldnames=fields, lineterminator="\n")
     writer.writeheader()
-    writer.writerows(records)
+    writer.writerows(output)
     print(f"Checked {len(records)} runs", file=sys.stderr)
     for case in sorted({r["case"] for r in records}, key=lambda k: CASES[k]):
         subset = [r for r in records if r["case"] == case and r["ranks"] == 1

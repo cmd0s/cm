@@ -58,3 +58,29 @@ python3 -B lab/progress.py s2-long
 ```
 
 Oryginalne dane robocze znajdują się wyłącznie na Macu. Przy powtarzaniu prób w tym samym katalogu należy użyć nowej etykiety serii. Więcej szczegółów zawiera [instrukcja obsługi](README.md).
+
+## Porównanie na 3000 i 5000 cyfrach
+
+| Cyfry | Profil | Kroki | Z czynnikiem h ≥ 11 | CPU pierwiastków | Faza 1 | CM z kontrolą | Dodatkowe GP | Razem |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 3000 | fixed24 | 235 | 68 | 686,51 s | 202,04 s | 292,34 s | 9,17 s | 301,51 s |
+| 3000 | ranked12 | 217 | 47 | 530,68 s | 187,45 s | 264,05 s | 8,62 s | **272,68 s** |
+| 5000 | ranked12 | 396 | 102 | 3594,24 s | 1711,39 s | 2249,29 s | 58,80 s | 2308,09 s |
+| 5000 | fixed24 | 401 | 142 | 4435,84 s | 1614,51 s | 2209,33 s | 56,51 s | **2265,84 s** |
+
+Ostatnia kolumna to suma czasu CM i GP przed zaokrągleniem. Faza 1 jest częścią czasu CM. Czasy CPU poszczególnych pracowników nakładają się. Każdy z czterech dowodów przeszedł obie kontrole i audyt plików. To po jednej próbie na profil i liczbę. Oba profile zawierają nasze wcześniejsze optymalizacje. Porównanie z oryginalnym CM 0.4.4 dotyczy [wcześniejszej serii](LARGE-MPI.md).
+
+Przy 3000 cyfrach `ranked12` obniżył koszt CPU pierwiastków o 22,7% i skrócił czas całkowity o 9,6%. Przy 5000 cyfrach zaoszczędził 19,0% CPU pierwiastków, a całkowity czas wzrósł o 1,9%. Dlatego do próby 10 000 cyfr wybrano `fixed24`. Heurystyka pozostaje opcjonalna.
+
+### Znaczenie rozmiaru bieżącej liczby
+
+Licznik testów prawdopodobnej pierwszości (PRP) na 5000 cyfrach spadł z 81 793 do 77 713. Rozkład pracy według długości p na wejściu do każdego kroku wyjaśnia, dlaczego mniejsza liczba testów mogła kosztować więcej czasu.
+
+| Cyfry p | Profil | Kroki | Testy PRP | Czas testów PRP | Czas fazy 1 w przedziale |
+|---|---|---:|---:|---:|---:|
+| 4001–5000 | fixed24 | 82 | 26 290 | 636,32 s | 964,56 s |
+| 4001–5000 | ranked12 | 92 | 32 493 | 807,19 s | 1137,39 s |
+| 1–4000 | fixed24 | 319 | 55 503 | 423,61 s | 649,94 s |
+| 1–4000 | ranked12 | 304 | 45 220 | 353,45 s | 574,00 s |
+
+W najdroższym przedziale przybyło 6203 testów i 170,87 s pracy nad PRP. Na mniejszych liczbach ubyło 10 283 testów, co dało oszczędność 70,16 s. Łącznie testy trwały o 100,72 s dłużej. Przy kolejnym eksperymencie warto wyceniać utratę bitów redukcji według zmierzonego kosztu testów na danej długości p. Ocena takiej reguły wymaga kolejnych wejść.
