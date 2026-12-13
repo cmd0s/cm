@@ -26,7 +26,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 int main (int argc, char* argv [])
 {
    char *filename;
-   int res, res_pari;
+   int res, res_pari = 0;
 
    cm_pari_init ();
 
@@ -55,5 +55,6 @@ int main (int argc, char* argv [])
 
    cm_pari_clear ();
 
-   return 0;
+   /* Only a complete, verified proof is success for a calling script. */
+   return (res == 1 || res_pari == 1) ? 0 : 1;
 }

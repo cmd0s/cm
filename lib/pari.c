@@ -1208,10 +1208,10 @@ static bool primecertentryisvalid (GEN c, int i, bool type, bool verbose)
 
    /* Extract the line and check all types in passing. */
    depth = glength (c);
-   if (i > depth)
+   if (i < 1 || i > depth)
       return false;
    ci = gel (c, i);
-   if (glength (ci) != 5)
+   if (typ (ci) != t_VEC || glength (ci) != 5)
       return false;
    N = gel (ci, 1);
    t = gel (ci, 2);
@@ -1254,14 +1254,15 @@ static bool primecertentryisvalid (GEN c, int i, bool type, bool verbose)
       else {
          /* Check for consistency with next line if applicable. */
          q = diviiexact (m, s);
-         if (i < depth && !equalii (q, N1))
+         if (cmpui (2, q) > 0 || (i < depth && !equalii (q, N1)))
             res = false;
          else {
-            /* Check that q > (\sqrt [4]{N} + 1)^2; the following
-               equivalent formula has been obtained by repeated sorting
-               and squaring. */
-            if (cmpii (sqri (subii (sqri (subiu (q, 1)), N)),
-                       mului (16, mulii (q, N))) < 0)
+            /* q > (N^(1/4) + 1)^2 iff q+1 > sqrt(N) + 2*sqrt(q)
+               for q >= 2. Squaring gives delta > 4*sqrt(q*N).
+               Check the sign before squaring a second time. */
+            GEN delta = subii (sqri (subiu (q, 1)), N);
+            if (signe (delta) <= 0 ||
+                cmpii (sqri (delta), mului (16, mulii (q, N))) <= 0)
                res = false;
             else {
                PP = cgetg (4, t_VEC);
@@ -1328,7 +1329,7 @@ static int primecertpartialisvalid (GEN c, bool type, bool verbose)
 
    av = avma;
 
-   if (typ (c) != t_VEC)
+   if (typ (c) != t_VEC || glength (c) == 0)
       return 0;
 
    depth = glength (c);
@@ -1362,7 +1363,7 @@ static int primecertpartialisvalid (GEN c, bool type, bool verbose)
    q = diviiexact (subii (addui (1, N), t), s);
    if (expi (q) >= 64)
       res = 2;
-   else if (equalui (1, gispseudoprime (N, 0)))
+   else if (isprime (q))
       res = 1;
    else
       res = 0;
@@ -1382,12 +1383,45 @@ bool cm_pari_ecpp_check (mpz_t **cert, int depth, bool debug)
    pari_sp av;
    bool res;
    GEN c;
+   const char *threads = getenv ("CM_ECPP_VERIFY_THREADS");
+
+   if (depth <= 0)
+      return false;
 
    av = avma;
 
    c = cert_get_V (cert, depth);
 
-   res = (primecertpartialisvalid (c, true, debug) == 1);
+   if (threads == NULL)
+      res = (primecertpartialisvalid (c, true, debug) == 1);
+   else {
+      char *end, saved [3 * sizeof (pari_mt_nbthreads) + 1];
+      long requested = strtol (threads, &end, 10);
+      if (threads [0] < '1' || threads [0] > '9' || *end != '\0'
+          || requested < 1 || requested > 16) {
+         fprintf (stderr, "CM_ECPP_VERIFY_THREADS must be 1..16.\n");
+         exit (1);
+      }
+
+      /* Change only the coordinator's PARI limit for this check.
+         Preserve the caller's setting even if PARI raises an exception. */
+      snprintf (saved, sizeof (saved), "%lu", pari_mt_nbthreads);
+      pari_CATCH (CATCH_ALL) {
+         GEN err = pari_err_last ();
+         sd_nbthreads (saved, d_SILENT);
+         pari_err (0, err);
+      } pari_TRY {
+         sd_nbthreads (threads, d_SILENT);
+         if (mt_nbthreads () != requested) {
+            fprintf (stderr, "PARI cannot use %ld verification threads.\n",
+               requested);
+            exit (1);
+         }
+         fprintf (stderr, "ECPP verification threads: %ld\n", requested);
+         res = (primecertpartialisvalid (c, true, debug) == 1);
+      } pari_ENDCATCH;
+      sd_nbthreads (saved, d_SILENT);
+   }
 
    avma = av;
 

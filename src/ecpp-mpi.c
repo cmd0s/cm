@@ -27,6 +27,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 int main (int argc, char* argv [])
 {
    int rank;
+   bool ok = true;
 
    cm_pari_init ();
    cm_mpi_init (true);
@@ -39,12 +40,12 @@ int main (int argc, char* argv [])
       mpz_init (n);
       evaluate_parameters_ecpp (argc, argv, n, &print, &filename,
          &verbose, &debug, &trust, &check, &phases);
-      cm_ecpp (n, CM_MODPOLDIR, filename, getenv ("CM_ECPP_TMPDIR"),
+      ok = cm_ecpp (n, CM_MODPOLDIR, filename, getenv ("CM_ECPP_TMPDIR"),
          print, trust, check, phases, verbose, debug);
       mpz_clear (n);
    }
    cm_mpi_clear ();
    cm_pari_clear ();
 
-   return 0;
+   return ok ? 0 : 1;
 }
