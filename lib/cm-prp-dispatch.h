@@ -8,13 +8,18 @@
    in the sorted array c, or no if all tests fail. A worker echoes the
    absolute position, even for the last, possibly incomplete batch. */
 static int cm_prp_dispatch (mpz_t **c, int no, bool dynamic, int *counter,
-   double *elapsed)
+   double *elapsed, long trace_bits)
 {
    MPI_Status status;
    int rank, job, next = 0, pending = 0, best = no;
-   double t_worker;
+   int first = 0;
+   double t_worker, started = 0;
 
    while (next < best || pending > 0) {
+      if (trace_bits && !pending) {
+         first = next;
+         started = MPI_Wtime ();
+      }
       while (next < best && (rank = cm_mpi_queue_pop ()) != -1) {
          cm_mpi_submit_is_prime (rank, next, c [next][0]);
          next++;
@@ -34,6 +39,18 @@ static int cm_prp_dispatch (mpz_t **c, int no, bool dynamic, int *counter,
          cm_mpi_queue_push (rank);
          pending--;
       } while (!dynamic && pending > 0);
+
+      /* With dynamic refill a batch lasts until the queue drains. */
+      if (trace_bits && !pending) {
+         long low = trace_bits, high = -1;
+         for (int i = first; i < next; i++) {
+            long gain = trace_bits - (long) mpz_sizeinbase (c [i][0], 2);
+            if (gain < low) low = gain;
+            if (gain > high) high = gain;
+         }
+         printf ("    PRP batch: count=%d gain=%ld..%ld seconds=%.6f\n",
+               next - first, low, high, MPI_Wtime () - started);
+      }
    }
    *counter = next;
    return best;

@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 
-from bench import CASES, LAB, digest, local_env, validate
+from bench import BUILD, CASES, LAB, digest, local_env, validate
 from checkpoints import restore
 from report import inspect
 
@@ -19,7 +19,7 @@ def verify(source, threads):
     source = source.resolve()
     record = inspect(source / "result.json")
     target = CASES[record["case"]]
-    binary = LAB / "candidate/install/bin/ecpp"
+    binary = LAB / BUILD / "install/bin/ecpp"
     env = local_env()
     env["CM_ECPP_VERIFY_THREADS"] = str(threads)
     with tempfile.TemporaryDirectory() as work:

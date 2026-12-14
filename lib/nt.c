@@ -206,24 +206,38 @@ unsigned long int cm_nt_next_prime (const unsigned long int n)
    static bool init = true;
 #ifdef WITH_MPI
    static unsigned long int P [664579];
-      /* primes up to 10^7 */
+   const unsigned int limit = 10000000;
 #else
    static unsigned long int P [9592];
-      /* primes up to 10^5 */
+   const unsigned int limit = 100000;
 #endif
    const unsigned int size = sizeof (P) / sizeof (unsigned long int);
 
    if (init) {
-      mpz_t p;
-      unsigned int i;
-
-      mpz_init_set_ui (p, 0ul);
-      for (i = 0; i < size; i++) {
-         mpz_nextprime (p, p);
-         P [i] = mpz_get_ui (p);
+      /* Index k represents 2*k+1. Both limits are even. */
+      unsigned char *composite = calloc (limit / 2, sizeof (*composite));
+      unsigned int i, j, count = 1;
+      if (!composite) {
+         fprintf (stderr, "cm_nt_next_prime: sieve allocation failed\n");
+         exit (1);
       }
+      for (i = 3; i * i < limit; i += 2)
+         if (!composite [i / 2])
+            for (j = i * i / 2; j < limit / 2; j += i)
+               composite [j] = 1;
 
-      mpz_clear (p);
+      P [0] = 2;
+      for (i = 3; i < limit; i += 2)
+         if (!composite [i / 2]) {
+            if (count < size)
+               P [count] = i;
+            count++;
+         }
+      free (composite);
+      if (count != size) {
+         fprintf (stderr, "cm_nt_next_prime: unexpected prime count\n");
+         exit (1);
+      }
       init = false;
    }
 

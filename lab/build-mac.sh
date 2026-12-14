@@ -5,11 +5,11 @@ cd "$(dirname "$0")/.."
 root=$PWD
 work=$root/.cm-lab
 prefix=$work/prefix
-kind=${1:-candidate}
+kind=${1:-omc2}
 case "$kind" in
   reference) src=$work/upstream ;;
-  candidate) src=$root ;;
-  *) echo "Use reference or candidate" >&2; exit 2 ;;
+  candidate|omc2) src=$root ;;
+  *) echo "Use reference, candidate or omc2" >&2; exit 2 ;;
 esac
 test -f "$src/lib/ecpp.c"
 jobs=${CM_BUILD_JOBS:-8}
@@ -23,6 +23,17 @@ export CC=clang
 export MPICC="$brew_prefix/opt/open-mpi/bin/mpicc"
 build=$work/$kind
 mkdir -p "$build" "$work/logs"
+preinv=${CM_BUILD_PREINV:-0}
+case "$kind:$preinv" in
+  omc2:1)
+    lab/arith/build.sh
+    export CPPFLAGS="$CPPFLAGS -DCM_HAVE_PREINV"
+    export LDFLAGS="$LDFLAGS -L$work/arith"
+    export LIBS="-lcm_powmod -lflint -lgmp"
+    ;;
+  *:0) ;;
+  *) echo "Use CM_BUILD_PREINV=1 only for omc2" >&2; exit 2 ;;
+esac
 # Use identical PARI thread limits in the two versions, including make check.
 # Do not change the original source snapshot.
 mkdir -p "$build/src-tree"
@@ -78,9 +89,12 @@ sed -i '' '/^   pari_mt_init ();/i\
 ' "$build/src-tree/lib/pari.c"
 test "$(grep -c 'sd_nbthreads ("1", d_SILENT);' "$build/src-tree/lib/pari.c")" -eq 1
 cd "$build"
-if [[ ! -e Makefile ]] || ! grep -Fxq "VERSION = $version" Makefile; then
+if [[ ! -e Makefile ]] || ! grep -Fxq "VERSION = $version" Makefile ||
+   ! grep -Fxq "CPPFLAGS = $CPPFLAGS" Makefile; then
     bash ./src-tree/configure --prefix="$build/install" --disable-shared --enable-mpi
+    touch src-tree/lib/flint.c
 fi
+if [[ $preinv == 1 ]]; then touch src-tree/lib/flint.c; fi
 make -j"$jobs"
 make install
 shasum -a 256 install/bin/ecpp install/bin/ecpp-mpi > binaries.sha256

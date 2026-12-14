@@ -24,6 +24,9 @@ if hasattr(sys, "set_int_max_str_digits"):
 
 ROOT = Path(__file__).resolve().parents[1]
 LAB = ROOT / ".cm-lab"
+BUILD = os.environ.get("CM_BENCH_BUILD", "omc2")
+if BUILD not in ("candidate", "omc2"):
+    raise ValueError("CM_BENCH_BUILD must be candidate or omc2")
 CASES = {f"m{e}": 2**e - 1 for e in (127, 521, 1279, 2203, 3217, 4253, 4423)}
 CASES.update({"p1001": 10**1000 + 453, "q1001": 10**1000 + 10**700 + 2247,
               "p1301": 10**1300 + 11523,
@@ -45,6 +48,20 @@ for e in (20, 22, 24, 25, 26, 28):
         PROFILES[f"{mode}{e}"] = {**PROFILES.get(mode, {}), "CM_ECPP_MPI_B_BITS": str(e)}
 for penalty in (12, 24, 48):
     PROFILES[f"ranked{penalty}"] = {**PROFILES["fixed24"], "CM_ECPP_ROOT_PENALTY": str(penalty)}
+PROFILES["auto26"] = {**PROFILES["fixed26"], "CM_ECPP_MPI_ADAPTIVE": "1"}
+PROFILES["ties26"] = {**PROFILES["auto26"], "CM_ECPP_DEGREE_TIES": "1"}
+PROFILES["defer12"] = {**PROFILES["ties26"], "CM_ECPP_MPI_DEFER_BITS": "12"}
+for mode, base in (("inv20", "fixed20"), ("inv24", "fixed24"), ("inv26", "auto26"),
+                   ("invTies", "ties26"), ("invDefer", "defer12")):
+    PROFILES[mode] = {**PROFILES[base], "CM_ECPP_PREINV": "1"}
+
+
+def check_features(profile, log):
+    settings = PROFILES[profile]
+    if "CM_ECPP_PREINV" in settings and "CM_ECPP_PREINV=1 (small-base modular powering)" not in log:
+        raise ValueError("This profile requires CM_BUILD_PREINV=1 lab/build-mac.sh omc2")
+    if "CM_ECPP_MPI_ADAPTIVE" in settings and "lib 0.4.4-omc2" not in log:
+        raise ValueError("Adaptive MPI profiles require the omc2 build")
 
 
 def digest(path):
@@ -137,7 +154,7 @@ def _run(folder, case, profile, ranks, replay, threads, resume, lock_fd):
         if profile == "reference" or threads > ranks:
             raise ValueError("Parallel verification requires a candidate build and enough ranks")
         env["CM_ECPP_VERIFY_THREADS"] = str(threads)
-    build = "reference" if profile == "reference" else "candidate"
+    build = "reference" if profile == "reference" else BUILD
     binary = LAB / build / "install/bin" / ("ecpp-mpi" if ranks > 1 else "ecpp")
     cmd = [str(binary), "-v", "-c", "-n", str(n), "-f", "proof"]
     if replay:
@@ -197,6 +214,7 @@ def _run(folder, case, profile, ranks, replay, threads, resume, lock_fd):
     log = (folder / "run.log").read_text(errors="replace")
     if code or "Time for ECPP check (true)" not in log or not re.search(r"PARI: .* 1 threads\n", log):
         raise RuntimeError(f"CM failed or unexpected PARI configuration in {folder}: {log[-750:]}")
+    check_features(profile, log)
     if threads > 1 and f"ECPP verification threads: {threads}\n" not in log:
         raise RuntimeError("Unexpected CM verification thread count")
     if ranks > 1 and f"MPI with {ranks-1} workers in {ranks-1} groups initialised; {ranks-1} workers are local." not in log:
@@ -283,7 +301,7 @@ def main():
     for profile in args.profiles:
         if profile in ("reference", "control"):
             continue
-        if profile.startswith(("fixed", "dynamic", "ranked")) != (args.ranks > 1):
+        if ("CM_ECPP_MPI_B_BITS" in PROFILES[profile] or profile == "dynamic") != (args.ranks > 1):
             parser.error(f"Profile {profile} cannot run with {args.ranks} rank(s)")
     if args.verify_threads > args.ranks or (args.verify_threads > 1 and "reference" in args.profiles):
         parser.error("Use no more verification threads than ranks, and one with reference")

@@ -4,7 +4,7 @@ import argparse
 import json
 import time
 
-from bench import LAB, digest, run
+from bench import BUILD, LAB, digest, run
 from report import inspect
 
 
@@ -31,7 +31,7 @@ def main():
         parser.error("Use a new simple label")
     base = LAB / "runs" / args.label
     base.mkdir(parents=True, exist_ok=False)
-    binary = LAB / "candidate/install/bin/ecpp-mpi"
+    binary = LAB / BUILD / "install/bin/ecpp-mpi"
     sha = digest(binary)
     threads = args.ranks - 1
     plan = {"binary": sha, "ranks": args.ranks, "verify_threads": threads, "ranked": args.ranked,

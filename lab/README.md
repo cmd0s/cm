@@ -1,5 +1,9 @@
 # Lokalne eksperymenty z CM 0.4.4 na Macu
 
+[Wyniki 0.4.4-omc2 i dobór profilu](OMC2.md) · [Pomiar jednego kroku MPI](STEP.md) · [Równoległa praca obu faz](OVERLAP.md) · [FLINT i GMP](arith/README.md) · [Metal](metal/README.md)
+
+Skrypty domyślnie budują i uruchamiają wersję w `.cm-lab/omc2`. Aby wznowić starszą próbę z `.cm-lab/candidate`, wybierz `CM_BENCH_BUILD=candidate` i zachowaj tamten plik wykonywalny. Skrypt wznowienia wymaga zgodności jego SHA-256 z zapisem próby.
+
 [Pierwsza seria](RESULTS.md) · [Pomiary CSV](results.csv) · [Duże liczby na ośmiu procesach](LARGE-MPI.md) · [Weryfikacja, dyskryminanty i długie próby](CPU.md) · [Łatka do czystego CM](cm-0.4.4-local.patch)
 
 Katalog główny zawiera zmienione źródła. Skrypt przygotowujący tworzy lokalną kopię wydania w `.cm-lab/upstream`. W tym repozytorium zmiany są już zastosowane. Historyczna łatka z pierwszej serii obejmuje kod i testy w `lib/` i `tests/`. Można ją nałożyć jeden raz w osobnym katalogu z oryginalnym CM 0.4.4. Skrypty i dane z `lab/` są osobne. Wszystkie polecenia poniżej zakładają katalog główny projektu. Dane wejściowe są lokalne i zdefiniowane w `lab/bench.py`.
@@ -41,7 +45,7 @@ Poza zestawem testowym można wywołać bezpośrednio program. Dla każdej nowej
 ```sh
 dest=$(mktemp -d "$PWD/.cm-lab/proof.XXXXXXXX") &&
     env CM_ECPP_ADAPTIVE_B=1 CM_ECPP_MAX_B_BITS=24 CM_ECPP_SCALE_POINT=1 \
-    .cm-lab/candidate/install/bin/ecpp -v -c -n '10^1000+453' -f "$dest/proof"
+    .cm-lab/omc2/install/bin/ecpp -v -c -n '10^1000+453' -f "$dest/proof"
 ```
 
 ## Warianty
@@ -60,10 +64,11 @@ Wymagane są narzędzia wiersza poleceń Apple, Python 3, Homebrew oraz pakiety 
 ```sh
 lab/prepare-mac.sh
 lab/build-mac.sh reference
-lab/build-mac.sh candidate
+lab/build-mac.sh omc2
 make -C .cm-lab/reference -j8 check
-make -C .cm-lab/candidate -j8 check
+make -C .cm-lab/omc2 -j8 check
 python3 -B lab/test-local.py
+python3 -B lab/test_omc2_mpi.py
 ```
 
 Testy dodatkowe sprawdzają kolejność wyników MPI, niepełną partię, konstrukcję punktów dla wyróżników −7, −3 i −4, wznowienie na granicy 1024 bitów, błędne limity B oraz odrzucenie zmienionego certyfikatu lub niezgodnej liczby. Sprawdzają też pliki drugiej fazy zapisane w kolejności kończenia zadań oraz odrzucenie niekompletnych lub pomieszanych par pomiarowych. Osobno sprawdzono na czystej kopii zastosowanie łatki, kompilację, `make check` i obecność nowych plików w `make dist`.

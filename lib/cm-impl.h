@@ -287,14 +287,15 @@ extern void cm_file_write_ecpp_cert_primo (FILE *f, mpz_t **c, int l);
 /* functions for MPI */
 extern void cm_mpi_queue_push (int rank);
 extern int cm_mpi_queue_pop (void);
-extern unsigned long int cm_mpi_compute_B (void);
+extern int cm_mpi_primorial_bits (void);
+extern unsigned long int cm_mpi_compute_B (int bits);
 extern void cm_mpi_broadcast_init (bool verbose, bool debug);
 extern void cm_mpi_broadcast_N (mpz_srcptr N, unsigned int e,
    mpz_srcptr r, mpz_srcptr z);
 extern void cm_mpi_broadcast_sqrt (int no_qstar, long int *qstar,
    mpz_t *qroot);
 extern void cm_mpi_clear_N (void);
-extern void cm_mpi_submit_primorial (char *tmpdir);
+extern void cm_mpi_submit_primorial (char *tmpdir, int bits);
 extern void cm_mpi_get_primorial (int rank, double *t);
 extern void cm_mpi_submit_tonelli (int rank, int job, const long int a);
 extern void cm_mpi_get_tonelli (mpz_ptr root, int rank, double *t);

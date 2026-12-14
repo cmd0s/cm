@@ -34,6 +34,11 @@ typedef struct {
    mpz_srcptr minimum;
 } ecpp_path;
 
+typedef struct {
+   unsigned int penalty, defer;
+   bool degree_ties;
+} ecpp_policy;
+
 static void path_add (ecpp_path *path, mpz_t **rows)
 {
    mpz_srcptr p = rows [path->length][0];
@@ -87,18 +92,18 @@ static void trial_div (mpz_t *l, mpz_t *n, int no_n,
    cm_stat_t stat);
 static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
    mpz_srcptr N, mpz_t *card, mpz_t *l_list, int_cl_t *d, int no_card,
-   const unsigned int *h, unsigned int root_penalty, const int delta,
+   const unsigned int *h, const ecpp_policy *policy, int held, int delta,
    const ecpp_path *path, bool debug, cm_stat_t stat);
 static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
    uint_cl_t Dmax, uint_cl_t hmax, uint_cl_t hmaxprime, unsigned int *h,
-   unsigned int root_penalty, const int delta, const ecpp_path *path,
+   const ecpp_policy *policy, const int delta, const ecpp_path *path,
 #ifndef WITH_MPI
    mpz_srcptr primorialB,
 #endif
    unsigned long int B, bool debug, cm_stat_t stat);
 static void ecpp_param_init (cm_param_ptr param, uint_cl_t d);
 static bool ecpp1 (mpz_t ***cert, int *depth, mpz_srcptr p, char *filename,
-   char *tmpdir, bool onlyread, bool verbose, bool debug, cm_stat_ptr stat);
+   char *tmpdir, bool onlyread, bool sample, bool verbose, bool debug, cm_stat_ptr stat);
 static void ecpp2 (mpz_t **cert2, mpz_t **cert1, int depth,
    char *filename, const char* modpoldir, const char *tmpdir, bool verbose,
    bool debug, cm_stat_ptr stat);
@@ -793,48 +798,35 @@ extern mpz_t* cm_ecpp_compute_cardinalities (int *no_card,
       returned via no_card. The newly allocated array card_d contains for
       each cardinality the associated discriminant. */
 {
-   mpz_t *res;
-   mpz_t **card;
-   int *twists;
-   int i, j, k;
-
-   /* For each discriminant, compute the potential cardinalities in
-      separate memory locations. */
-   twists = (int *) malloc (no_d * sizeof (int));
-   card = (mpz_t **) malloc (no_d * sizeof (mpz_t *));
-   for (i = 0; i < no_d; i++) {
-      card [i] = (mpz_t *) malloc (6 * sizeof (mpz_t));
-      for (j = 0; j < 6; j++)
-         mpz_init (card [i][j]);
-   }
-
-   for (i = 0; i < no_d; i++)
-      twists [i] = curve_cardinalities (card [i], N, d [i],
-         qstar, no_qstar, qroot);
-
-   /* Count the number of obtained cardinalities. */
+   /* Most discriminants give no order. Keep only the hits, in the same
+      order as before, and use one scratch array for all the twists. */
+   mpz_t values [6], *res = NULL;
+   size_t capacity = 0;
+   int i, j;
+   *card_d = NULL;
    *no_card = 0;
-   for (i = 0; i < no_d; i++)
-      *no_card += twists [i];
-
-   /* Copy the results. */
-   res = (mpz_t *) malloc (*no_card * sizeof (mpz_t));
-   *card_d = (int_cl_t *) malloc (*no_card * sizeof (int_cl_t));
-   k = 0;
-   for (i = 0; i < no_d; i++)
-      for (j = 0; j < twists [i]; j++) {
-         (*card_d) [k] = d [i];
-         mpz_init_set (res [k], card [i][j]);
-         k++;
-      }
-
+   for (j = 0; j < 6; j++)
+      mpz_init (values [j]);
    for (i = 0; i < no_d; i++) {
-      for (j = 0; j < 6; j++)
-         mpz_clear (card [i][j]);
-      free (card [i]);
+      int count = curve_cardinalities (values, N, d [i], qstar, no_qstar, qroot);
+      if ((size_t) *no_card + count > capacity) {
+         capacity = capacity ? 2 * capacity : 16;
+         res = realloc (res, capacity * sizeof (*res));
+         *card_d = realloc (*card_d, capacity * sizeof (**card_d));
+         if (!res || !*card_d) {
+            fprintf (stderr, "Cannot store curve orders.\n");
+            exit (1);
+         }
+      }
+      for (j = 0; j < count; j++) {
+         (*card_d) [*no_card] = d [i];
+         mpz_init (res [*no_card]);
+         mpz_swap (res [*no_card], values [j]);
+         (*no_card)++;
+      }
    }
-   free (card);
-   free (twists);
+   for (j = 0; j < 6; j++)
+      mpz_clear (values [j]);
 
    return res;
 }
@@ -922,9 +914,35 @@ static unsigned int root_cost (uint_cl_t largest, unsigned int penalty)
    return penalty;
 }
 
+/* Estimate the relative root cost in the tower above the genus field.
+   This only breaks ties in bit gain. No root or factor is assumed to exist. */
+static double degree_cost (uint_cl_t abs_d, unsigned int h)
+{
+   uint_cl_t factors [17];
+   unsigned int exponents [17];
+   double cost = 0;
+   int i;
+
+   if (h <= 1)
+      return 0;
+   cm_nt_factor (abs_d, factors, exponents);
+   for (i = 1; factors [i]; i++)
+      h /= 2;
+   if (h <= 1)
+      return 0;
+   cm_nt_factor (h, factors, exponents);
+   for (i = 0; factors [i]; i++) {
+      uint_cl_t p = factors [i];
+      cost += exponents [i] *
+         (p == 2 ? 1.3 : p == 3 ? 4.5 : 3.5 * pow ((double) p, 1.6));
+   }
+   return cost;
+}
+
 typedef struct {
    mpz_t *entry;
    size_t score;
+   double cost;
 } ranked_card_t;
 
 static int ranked_card_cmp (const void *a, const void *b)
@@ -934,14 +952,17 @@ static int ranked_card_cmp (const void *a, const void *b)
 
    if (x->score != y->score)
       return x->score < y->score ? -1 : 1;
+   if (x->cost != y->cost)
+      return x->cost < y->cost ? -1 : 1;
    cmp = mpz_cmp (x->entry [0], y->entry [0]);
    return cmp ? cmp : mpz_cmp (x->entry [1], y->entry [1]);
 }
 
 static void rank_cards (mpz_t **c, int no, mpz_srcptr N, const int_cl_t *d,
-   const unsigned int *h, unsigned int penalty)
+   const unsigned int *h, const ecpp_policy *policy)
 {
    ranked_card_t *ranked;
+   unsigned int penalty = policy->penalty;
    int i, index;
 
    /* Only borrow the pointers. The dispatcher still sees the original
@@ -955,10 +976,15 @@ static void rank_cards (mpz_t **c, int no, mpz_srcptr N, const int_cl_t *d,
    for (i = 0; i < no; i++) {
       ranked [i].entry = c [i];
       index = mpz_get_ui (c [i][1]);
-      if (mpz_cmp (c [i][0], N) < 0)
-         ranked [i].score = mpz_sizeinbase (c [i][0], 2)
-            + root_cost (cm_nt_largest_factor (h [(-d [index]) / 2 - 1]),
-                         penalty);
+      ranked [i].cost = 0;
+      if (mpz_cmp (c [i][0], N) < 0) {
+         unsigned int class_no = h [(-d [index]) / 2 - 1];
+         ranked [i].score = mpz_sizeinbase (c [i][0], 2);
+         if (penalty)
+            ranked [i].score += root_cost (cm_nt_largest_factor (class_no), penalty);
+         if (policy->degree_ties)
+            ranked [i].cost = degree_cost (-d [index], class_no);
+      }
       else
          /* MPI allows a non-decreasing link as a last resort. Never
             promote it ahead of a smaller prime because of root cost. */
@@ -970,11 +996,45 @@ static void rank_cards (mpz_t **c, int no, mpz_srcptr N, const int_cl_t *d,
    free (ranked);
 }
 
+static void clear_candidate (mpz_t *entry)
+{
+   mpz_clear (entry [0]);
+   mpz_clear (entry [1]);
+   free (entry);
+}
+
+/* Group by q before applying the cost heuristic. Several orders can
+   share q even if their discriminants have different costs. If a
+   duplicate came from the exhausted part of round one, drop all copies. */
+static int merge_candidates (mpz_t **c, int no, int held, mpz_srcptr N,
+   const int_cl_t *d, const unsigned int *h, const ecpp_policy *policy)
+{
+   int i, j, kept = 0;
+   size_t bits = mpz_sizeinbase (N, 2);
+
+   qsort (c, no, sizeof (*c), card_cmp);
+   for (i = 0; i < no; i = j) {
+      bool tested = false;
+      for (j = i; j < no && mpz_cmp (c [j][0], c [i][0]) == 0; j++)
+         if (mpz_cmp_ui (c [j][1], held) < 0 &&
+               mpz_sizeinbase (c [j][0], 2) + policy->defer <= bits)
+            tested = true;
+      if (!tested) {
+         if (j > i + 1)
+            rank_cards (c + i, j - i, N, d, h, policy);
+         c [kept++] = c [i];
+      }
+      for (int k = i + !tested; k < j; k++)
+         clear_candidate (c [k]);
+   }
+   return kept;
+}
+
 /*****************************************************************************/
 
 static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
    mpz_srcptr N, mpz_t *card, mpz_t *l_list, int_cl_t *d, int no_card,
-   const unsigned int *h, unsigned int root_penalty, const int delta,
+   const unsigned int *h, const ecpp_policy *policy, int held, int delta,
    const ecpp_path *path, bool debug, cm_stat_t stat)
    /* For the no_card discriminants in d, card is supposed to contain
       corresponding curve cardinalities and l_list their non-smooth parts.
@@ -1040,9 +1100,11 @@ static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
          no++;
       }
    }
+   if (no > 0 && policy->defer && size_N >= 512)
+      no = merge_candidates (c, no, held, N, d, h, policy);
    if (no > 0) {
-      if (root_penalty)
-         rank_cards (c, no, N, d, h, root_penalty);
+      if (policy->penalty || policy->degree_ties)
+         rank_cards (c, no, N, d, h, policy);
       else
          qsort (c, no, sizeof (mpz_t *), card_cmp);
    }
@@ -1065,7 +1127,7 @@ static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
    t = cm_timer_get (stat->timer [3]);
    cm_timer_continue (stat->timer [3]);
    best = cm_prp_dispatch (c, no, dynamic && !strcmp (dynamic, "1"),
-      &counter, &t);
+      &counter, &t, debug ? (long) size_N : 0);
    if (best < no) {
       index = mpz_get_ui (c [best][1]);
       res = d [index];
@@ -1084,11 +1146,8 @@ static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
       fflush (stdout);
    }
 
-   for (i = 0; i < no; i++) {
-      mpz_clear (c [i][0]);
-      mpz_clear (c [i][1]);
-      free (c [i]);
-   }
+   for (i = 0; i < no; i++)
+      clear_candidate (c [i]);
    free (c);
 
    return res;
@@ -1098,7 +1157,7 @@ static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
 
 static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
    uint_cl_t Dmax, uint_cl_t hmax, uint_cl_t hmaxprime, unsigned int *h,
-   unsigned int root_penalty, const int delta, const ecpp_path *path,
+   const ecpp_policy *policy, const int delta, const ecpp_path *path,
 #ifndef WITH_MPI
    mpz_srcptr primorialB,
 #endif
@@ -1117,10 +1176,11 @@ static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
    int no_qstar_old, no_qstar_new, no_qstar, no_qstar_delta;
    long int *qstar;
    long int q;
-   mpz_t *root, *card, *l_list;
+   mpz_t *root, *card = NULL, *l_list = NULL;
    int_cl_t d;
-   int_cl_t *dlist, *d_card;
-   int no_d, no_card;
+   int_cl_t *dlist, *d_card = NULL;
+   int no_d, no_card, held = 0;
+   const bool defer = policy->defer && mpz_sizeinbase (N, 2) >= 512;
    const double prob_prime = 1.7811
       * log2 (B) / mpz_sizeinbase (N, 2);
       /* According to [FrKlMoWi04], the probability that a number N is
@@ -1181,7 +1241,9 @@ static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
       cm_timer_continue (stat->timer [4]);
       no_qstar_old = no_qstar;
       exp_prime = 0.0;
-      while (exp_prime < min_prime) {
+      /* With a reserve, try just one additional worker batch before
+         reconsidering lower gains. An empty extension is legal. */
+      while (exp_prime < min_prime && (!held || no_qstar == no_qstar_old)) {
          no_qstar += no_qstar_delta;
          qstar = (long int *) realloc (qstar, no_qstar * sizeof (long int));
          compute_qstar (qstar + (no_qstar - no_qstar_delta), N, &q,
@@ -1242,7 +1304,7 @@ static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
 #else
       cm_timer_continue (stat->timer [1]);
       batch = (no_d + size - 2) / (size - 1);
-      max_i = (no_d + batch - 1) / batch;
+      max_i = batch ? (no_d + batch - 1) / batch : 0;
       no_card_batch = (int *) malloc (max_i * sizeof (int));
       d_card_batch = (int_cl_t **) malloc (max_i * sizeof (int_cl_t *));
       card_batch = (mpz_t **) malloc (max_i * sizeof (mpz_t *));
@@ -1260,17 +1322,23 @@ static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
          rank = status.MPI_SOURCE;
          /* For ranked ties the original index must reflect submission
             order, independently of the order in which workers reply. */
-         j = root_penalty ? job : i;
+         j = (policy->penalty || policy->degree_ties || defer) ? job : i;
          card_batch [j] = cm_mpi_get_curve_cardinalities (no_card_batch + j,
             d_card_batch + j, rank, &t_worker);
          t += t_worker;
          cm_mpi_queue_push (rank);
       }
-      for (no_card = 0, i = 0; i < max_i; i++)
+      /* Append to a deferred first round, if present. GMP values in
+         the prefix stay initialized and need no further trial division. */
+      for (no_card = held, i = 0; i < max_i; i++)
          no_card += no_card_batch [i];
-      d_card = (int_cl_t *) malloc (no_card * sizeof (int_cl_t));
-      card = (mpz_t *) malloc (no_card * sizeof (mpz_t));
-      for (no_card = 0, i = 0; i < max_i; i++) {
+      if (no_card > held) {
+         d_card = realloc (d_card, no_card * sizeof (*d_card));
+         card = realloc (card, no_card * sizeof (*card));
+         if (!d_card || !card)
+            MPI_Abort (MPI_COMM_WORLD, 1);
+      }
+      for (no_card = held, i = 0; i < max_i; i++) {
          for (j = 0; j < no_card_batch [i]; j++) {
             d_card [no_card + j] = d_card_batch [i][j];
             card [no_card + j][0] = card_batch [i][j][0];
@@ -1293,13 +1361,15 @@ static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
          fflush (stdout);
       }
 
-      if (no_card > 0) {
-         /* Remove smooth parts of cardinalities. */
+      if (no_card > held) {
+         /* Remove smooth parts of new cardinalities. */
          cm_timer_start (timer);
-         l_list = (mpz_t *) malloc (no_card * sizeof (mpz_t));
-         for (i = 0; i < no_card; i++)
+         l_list = realloc (l_list, no_card * sizeof (*l_list));
+         if (!l_list)
+            abort ();
+         for (i = held; i < no_card; i++)
             mpz_init (l_list [i]);
-         trial_div (l_list, card, no_card,
+         trial_div (l_list + held, card + held, no_card - held,
 #ifndef WITH_MPI
             primorialB,
 #endif
@@ -1307,23 +1377,37 @@ static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
          cm_timer_stop (timer);
          if (debug) {
             printf ("    %-8i trial div:  (%4.0f)\n",
-               no_card, cm_timer_wc_get (timer));
+               no_card - held, cm_timer_wc_get (timer));
             fflush (stdout);
          }
-
-         d = contains_ecpp_discriminant (n, l, N, card, l_list, d_card,
-               no_card, h, root_penalty, delta, path, debug, stat);
-
-         for (i = 0; i < no_card; i++)
-            mpz_clear (l_list [i]);
-         free (l_list);
       }
 
       free (dlist);
-      for (i = 0; i < no_card; i++)
-         mpz_clear (card [i]);
-      free (card);
-      free (d_card);
+      /* Delay low-gain candidates for at most one round. The second
+         pass restores the original bound, including sideways links. */
+      if (no_card > 0)
+         d = contains_ecpp_discriminant (n, l, N, card, l_list, d_card,
+               no_card, h, policy, held,
+               defer && round == 1 ? (int) policy->defer : delta,
+               path, debug, stat);
+      if (defer && round == 1 && !d && no_card > 0) {
+         held = no_card;
+         if (debug)
+            printf ("    Deferred pool: %d orders, threshold %u bits\n",
+                  held, policy->defer);
+      }
+      else {
+         for (i = 0; i < no_card; i++) {
+            mpz_clear (l_list [i]);
+            mpz_clear (card [i]);
+         }
+         free (l_list);
+         free (card);
+         free (d_card);
+         l_list = card = NULL;
+         d_card = NULL;
+         held = 0;
+      }
 
       /* If no discriminants are found in the first round, chances are that
          the class numbers have become quite high, and that the expected
@@ -1364,28 +1448,60 @@ static unsigned long int serial_bound (size_t bits, unsigned int cap)
 }
 #endif
 
-static unsigned int root_penalty_bits (void)
+static unsigned int ecpp_option (const char *name, unsigned int maximum)
 {
-   const char *s = getenv ("CM_ECPP_ROOT_PENALTY");
-   unsigned int bits = 0;
-
+   const char *s = getenv (name);
+   unsigned int value = 0;
    if (!s)
       return 0;
    if (*s) {
-      while (*s >= '0' && *s <= '9' && bits <= 64)
-         bits = 10 * bits + (*s++ - '0');
-      if (!*s && bits <= 64)
-         return bits;
+      while (*s >= '0' && *s <= '9' && value <= maximum)
+         value = 10 * value + (*s++ - '0');
+      if (!*s && value <= maximum)
+         return value;
    }
-   fprintf (stderr, "CM_ECPP_ROOT_PENALTY must be 0..64.\n");
+   fprintf (stderr, "%s must be 0..%u.\n", name, maximum);
 #ifdef WITH_MPI
    MPI_Abort (MPI_COMM_WORLD, 1);
 #endif
    exit (1);
 }
 
+#ifdef WITH_MPI
+/* Round L^2/4 up to a power of two per interval. As with fixed B,
+   the actual bound includes all intervals of a communicator. */
+static int interval_bits (size_t length, int cap)
+{
+   int bits = 20;
+   while (bits < cap && (double) length * length > (double) (1ul << (bits + 2)))
+      bits++;
+   return bits;
+}
+
+static unsigned long int prepare_mpi_bound (int bits, char *tmpdir,
+   cm_stat_t stat)
+{
+   int size, job;
+   MPI_Status status;
+   double cpu = cm_timer_get (stat->timer [6]);
+   cm_timer_continue (stat->timer [6]);
+   MPI_Comm_size (MPI_COMM_WORLD, &size);
+   cm_mpi_submit_primorial (tmpdir, bits);
+   for (int i = 1; i < size; i++) {
+      double elapsed;
+      MPI_Recv (&job, 1, MPI_INT, MPI_ANY_SOURCE, MPI_ANY_TAG,
+         MPI_COMM_WORLD, &status);
+      cm_mpi_get_primorial (status.MPI_SOURCE, &elapsed);
+      cpu += elapsed;
+   }
+   cm_timer_stop (stat->timer [6]);
+   stat->timer [6]->elapsed = cpu;
+   return cm_mpi_compute_B (bits);
+}
+#endif
+
 static bool ecpp1 (mpz_t ***cert, int *depth, mpz_srcptr p, char *filename,
-   char* tmpdir, bool onlyread, bool verbose, bool debug, cm_stat_ptr stat)
+   char* tmpdir, bool onlyread, bool sample, bool verbose, bool debug, cm_stat_ptr stat)
    /* Compute the first step of the ECPP certificate; this is the downrun
       part with the parameters of the elliptic curves.
       On error return false. The caller owns any rows read even on error.
@@ -1405,7 +1521,14 @@ static bool ecpp1 (mpz_t ***cert, int *depth, mpz_srcptr p, char *filename,
 
 {
    const size_t L = mpz_sizeinbase (p, 2);
-   const unsigned int root_penalty = onlyread ? 0 : root_penalty_bits ();
+   ecpp_policy policy = {0};
+   if (!onlyread) {
+      policy.penalty = ecpp_option ("CM_ECPP_ROOT_PENALTY", 64);
+      policy.degree_ties = ecpp_option ("CM_ECPP_DEGREE_TIES", 1);
+#ifdef WITH_MPI
+      policy.defer = ecpp_option ("CM_ECPP_MPI_DEFER_BITS", 64);
+#endif
+   }
 #ifndef WITH_MPI
    const char *mode = getenv ("CM_ECPP_ADAPTIVE_B");
    const bool adaptive = mode && !strcmp (mode, "1");
@@ -1416,7 +1539,10 @@ static bool ecpp1 (mpz_t ***cert, int *depth, mpz_srcptr p, char *filename,
          division up to B, assuming that what remains is prime, is B;
          we impose half of this number of bits as the minimal gain. */
 #else
-   const unsigned long int B = cm_mpi_compute_B ();
+   const bool adaptive = !onlyread && ecpp_option ("CM_ECPP_MPI_ADAPTIVE", 1);
+   const int cap = onlyread ? 0 : cm_mpi_primorial_bits ();
+   int bits;
+   unsigned long int B;
    const int delta = -1;
       /* Since in the parallel version we consider many potential curve
          orders at once and order them by gain, having a small value of
@@ -1447,14 +1573,10 @@ static bool ecpp1 (mpz_t ***cert, int *depth, mpz_srcptr p, char *filename,
    int_cl_t d;
    FILE *f = NULL;
    cm_timer_t clock;
-   double t, t_old;
+   double t, t_old, primes = 0;
    int i;
 #ifndef WITH_MPI
    mpz_t primorialB;
-#else
-   int size, rank, job;
-   MPI_Status status;
-   double t_worker;
 #endif
 
    cm_stat_init (stat);
@@ -1504,7 +1626,17 @@ static bool ecpp1 (mpz_t ***cert, int *depth, mpz_srcptr p, char *filename,
 
       cm_timer_continue (stat->timer [7]);
 
+      if (sample && mpz_sizeinbase (N, 2) <= 64) {
+         fprintf (stderr, "No phase 1 link left to sample.\n");
+         goto done;
+      }
       if (mpz_sizeinbase (N, 2) > 64) {
+         if (sample) {
+            cm_timer_start (clock);
+            cm_nt_next_prime (2);
+            cm_timer_stop (clock);
+            primes = cm_timer_wc_get (clock);
+         }
 #ifndef WITH_MPI
          if (limit) {
             if (strlen (limit) != 2 || strspn (limit, "0123456789") != 2
@@ -1541,19 +1673,8 @@ static bool ecpp1 (mpz_t ***cert, int *depth, mpz_srcptr p, char *filename,
          mpz_primorial_ui (primorialB, B);
          cm_timer_stop (stat->timer [6]);
 #else
-         MPI_Comm_size (MPI_COMM_WORLD, &size);
-         t = 0;
-         cm_timer_start (stat->timer [6]);
-         cm_mpi_submit_primorial (tmpdir);
-         for (i = 1; i < size; i++) {
-            MPI_Recv (&job, 1, MPI_INT, MPI_ANY_SOURCE, MPI_ANY_TAG,
-                  MPI_COMM_WORLD, &status);
-            rank = status.MPI_SOURCE;
-            cm_mpi_get_primorial (rank, &t_worker);
-            t += t_worker;
-         }
-         cm_timer_stop (stat->timer [6]);
-         stat->timer [6]->elapsed = t;
+         bits = adaptive ? interval_bits (mpz_sizeinbase (N, 2), cap) : cap;
+         B = prepare_mpi_bound (bits, tmpdir, stat);
 #endif
          if (verbose) {
             printf ("Time for primorial of B=%lu: %.0f (%.0f)\n", B,
@@ -1581,6 +1702,16 @@ static bool ecpp1 (mpz_t ***cert, int *depth, mpz_srcptr p, char *filename,
                      printf ("Adaptive B=%lu, delta=%u at step %d\n", B, delta, *depth);
                }
             }
+#else
+            if (adaptive) {
+               int next_bits = interval_bits (mpz_sizeinbase (N, 2), cap);
+               if (bits != next_bits) {
+                  bits = next_bits;
+                  B = prepare_mpi_bound (bits, tmpdir, stat);
+                  if (verbose)
+                     printf ("Adaptive MPI B=%lu at step %d\n", B, *depth);
+               }
+            }
 #endif
             c = (mpz_t**) realloc (c, (*depth + 1) * sizeof (mpz_t *));
             c [*depth] = (mpz_t *) malloc (4 * sizeof (mpz_t));
@@ -1595,7 +1726,7 @@ static bool ecpp1 (mpz_t ***cert, int *depth, mpz_srcptr p, char *filename,
                fflush (stdout);
             }
             d = find_ecpp_discriminant (c [*depth][2], c [*depth][3], N, Dmax,
-                  hmax, hmaxprime, h, root_penalty, delta, &path,
+                  hmax, hmaxprime, h, &policy, delta, &path,
 #ifndef WITH_MPI
                   primorialB,
 #endif
@@ -1637,6 +1768,11 @@ static bool ecpp1 (mpz_t ***cert, int *depth, mpz_srcptr p, char *filename,
             }
             mpz_set (N, c [*depth][3]);
             (*depth)++;
+            if (sample) {
+               printf ("MPI sample complete seconds=%.6f primes=%.6f depth=%i\n",
+                     cm_timer_wc_get (clock), primes, *depth);
+               break;
+            }
          }
          free (h);
 #ifndef WITH_MPI
@@ -1647,7 +1783,7 @@ static bool ecpp1 (mpz_t ***cert, int *depth, mpz_srcptr p, char *filename,
       cm_timer_stop (stat->timer [7]);
       for (i = 0, t = 0.0; i < 7; i++)
          t+= cm_timer_get (stat->timer [i]);
-      if (verbose) {
+      if (verbose && !sample) {
          printf ("Time for first ECPP step, depth %i: %.0f (%.0f)\n",
                *depth, t, cm_timer_wc_get (stat->timer [7]));
          fflush (stdout);
@@ -1964,9 +2100,15 @@ bool cm_ecpp (mpz_srcptr N, const char* modpoldir,
    cm_stat_t stat1, stat2;
    double t;
    FILE *f;
+   bool sample = false;
 
 #ifdef WITH_MPI
    cm_mpi_broadcast_init (verbose, debug);
+   sample = ecpp_option ("CM_ECPP_MPI_ONE_STEP", 1);
+   if (sample && (phases != 1 || !filename || check)) {
+      fprintf (stderr, "CM_ECPP_MPI_ONE_STEP requires -1 -f without -c.\n");
+      return false;
+   }
 #endif
 
    if (!trust) {
@@ -1997,7 +2139,7 @@ bool cm_ecpp (mpz_srcptr N, const char* modpoldir,
       filename2 = NULL;
    }
    res = ecpp1 (&cert1, &depth, N, filename1, tmpdir, phases == 2,
-                  verbose, debug, stat1);
+                  sample, verbose, debug, stat1);
 
    if (res && phases != 1) {
       cert2 = (mpz_t **) malloc (depth * sizeof (mpz_t *));

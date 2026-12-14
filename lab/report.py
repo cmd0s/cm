@@ -12,7 +12,7 @@ import re
 import statistics
 import sys
 
-from bench import CASES, LAB, PROFILES, digest
+from bench import CASES, LAB, PROFILES, check_features, digest
 
 
 def check_primo(cert, path):
@@ -84,6 +84,7 @@ def audit(path):
             or len(cert) != d["steps"] or cert[0][0] != n
             or "Time for ECPP check (true)" not in log):
         raise ValueError(f"Inconsistent benchmark record: {path}")
+    check_features(d["profile"], log)
     check_primo(cert, primo)
     if "checkpoints" in d:
         for name in ("proof.cert1", "proof.cert2"):

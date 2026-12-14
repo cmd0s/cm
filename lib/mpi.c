@@ -170,7 +170,7 @@ static int mpi_compute_split_m ()
 
 /* The coordinator selects one interval size for all workers. The old
    on-disk primorial format is only valid for 29-bit intervals. */
-static int mpi_primorial_bits (void)
+int cm_mpi_primorial_bits (void)
 {
    const char *s = getenv ("CM_ECPP_MPI_B_BITS");
    if (!s)
@@ -183,14 +183,14 @@ static int mpi_primorial_bits (void)
    return atoi (s);
 }
 
-unsigned long int cm_mpi_compute_B ()
+unsigned long int cm_mpi_compute_B (int bits)
 {
    int size, m;
 
    MPI_Comm_size (MPI_COMM_WORLD, &size);
    m = mpi_compute_split_m ();
 
-   return (1ul << mpi_primorial_bits ()) * ((size - 1) / m);
+   return (1ul << bits) * ((size - 1) / m);
 }
 
 /*****************************************************************************/
@@ -331,11 +331,11 @@ void cm_mpi_clear_N ()
 
 /*****************************************************************************/
 
-void cm_mpi_submit_primorial (char *tmpdir)
+void cm_mpi_submit_primorial (char *tmpdir, int bits)
    /* Submit the job of computing primorials to all workers. */
 {
    int size, rank;
-   int len, bits = mpi_primorial_bits ();
+   int len;
 
    MPI_Comm_size (MPI_COMM_WORLD, &size);
    for (rank = 1; rank < size; rank++)

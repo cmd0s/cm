@@ -37,6 +37,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 #include <flint/fmpz.h>
 #include <flint/fmpz_mod.h>
 #include <flint/fmpz_mod_poly.h>
+#if defined(HAVE_FLINT3) && defined(CM_HAVE_PREINV)
+#include "omc-preinv.h"
+
+static int cm_preinv_enabled (void)
+{
+   const char *enabled = getenv ("CM_ECPP_PREINV");
+   return enabled && !strcmp (enabled, "1");
+}
+#endif
 
 static void mpzx_set_fmpz_mod_poly (mpzx_ptr f, fmpz_mod_poly_t ff,
    const fmpz_mod_ctx_t ctx);
@@ -111,6 +120,10 @@ void cm_flint_clear ()
 void cm_flint_print_library ()
 {
    printf ("FLINT: include %s, lib %s\n", FLINT_VERSION, flint_version);
+#if defined(HAVE_FLINT3) && defined(CM_HAVE_PREINV)
+   if (cm_preinv_enabled ())
+      printf ("CM_ECPP_PREINV=1 (small-base modular powering)\n");
+#endif
 }
 
 /*****************************************************************************/
@@ -124,6 +137,11 @@ void cm_flint_mpz_powm (mpz_ptr z, mpz_srcptr a, mpz_srcptr e, mpz_srcptr p)
 {
    fmpz_t zp, ap, ep, pp;
    fmpz_mod_ctx_t ctx;
+
+#ifdef CM_HAVE_PREINV
+   if (cm_preinv_enabled () && cm_try_preinv_powm (z, a, e, p))
+      return;
+#endif
 
    fmpz_init (pp);
    fmpz_set_mpz (pp, p);

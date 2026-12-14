@@ -4,6 +4,7 @@
 #undef NDEBUG
 #include <assert.h>
 #include <stdbool.h>
+#include <stdio.h>
 
 enum { WORKERS = 4, CANDIDATES = 10 };
 typedef int mpz_t [1];
@@ -61,6 +62,13 @@ static bool cm_mpi_get_is_prime (int rank, double *elapsed)
    return success;
 }
 
+static double MPI_Wtime (void) { return 0; }
+static int mpz_sizeinbase (int *n, int base)
+{
+   assert (*n >= 100 && base == 2);
+   return 7;
+}
+
 #include "../lib/cm-prp-dispatch.h"
 
 static void run (bool dynamic, int workers, int no, int a, int b, int expected)
@@ -81,7 +89,7 @@ static void run (bool dynamic, int workers, int no, int a, int b, int expected)
       values [i][0] = 100 + i;
       c [i] = &values [i];
    }
-   best = cm_prp_dispatch (c, no, dynamic, &counter, &elapsed);
+   best = cm_prp_dispatch (c, no, dynamic, &counter, &elapsed, 0);
    assert (best == (a < 0 ? no : a));
    assert (sent == expected && received == sent && counter == sent);
    assert (elapsed == 3.0 + sent && idle == workers);
