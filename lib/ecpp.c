@@ -26,6 +26,34 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 #include "cm-prp-dispatch.h"
 #endif
 
+/* Borrow the p columns of the current downrun, including the current N.
+   The rows themselves stay put when the array of row pointers grows. */
+typedef struct {
+   mpz_t **rows;
+   int length;
+   mpz_srcptr minimum;
+} ecpp_path;
+
+static void path_add (ecpp_path *path, mpz_t **rows)
+{
+   mpz_srcptr p = rows [path->length][0];
+   path->rows = rows;
+   if (!path->length || mpz_cmp (p, path->minimum) < 0)
+      path->minimum = p;
+   path->length++;
+}
+
+static int path_index (const ecpp_path *path, mpz_srcptr q)
+{
+   /* Ordinary reductions beat the running minimum. MPI can also move
+      sideways or up, so comparing only against the last N is unsafe. */
+   if (mpz_cmp (q, path->minimum) >= 0)
+      for (int i = path->length - 1; i >= 0; i--)
+         if (mpz_cmp (q, path->rows [i][0]) == 0)
+            return i;
+   return -1;
+}
+
 static void compute_h (unsigned int *h, uint_cl_t Dmax, const char* tmpdir,
    cm_stat_t stat);
 static void compute_qstar (long int *qstar, mpz_srcptr p, long int *q,
@@ -60,16 +88,16 @@ static void trial_div (mpz_t *l, mpz_t *n, int no_n,
 static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
    mpz_srcptr N, mpz_t *card, mpz_t *l_list, int_cl_t *d, int no_card,
    const unsigned int *h, unsigned int root_penalty, const int delta,
-   bool debug, cm_stat_t stat);
+   const ecpp_path *path, bool debug, cm_stat_t stat);
 static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
    uint_cl_t Dmax, uint_cl_t hmax, uint_cl_t hmaxprime, unsigned int *h,
-   unsigned int root_penalty, const int delta,
+   unsigned int root_penalty, const int delta, const ecpp_path *path,
 #ifndef WITH_MPI
    mpz_srcptr primorialB,
 #endif
    unsigned long int B, bool debug, cm_stat_t stat);
 static void ecpp_param_init (cm_param_ptr param, uint_cl_t d);
-static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
+static bool ecpp1 (mpz_t ***cert, int *depth, mpz_srcptr p, char *filename,
    char *tmpdir, bool onlyread, bool verbose, bool debug, cm_stat_ptr stat);
 static void ecpp2 (mpz_t **cert2, mpz_t **cert1, int depth,
    char *filename, const char* modpoldir, const char *tmpdir, bool verbose,
@@ -947,7 +975,7 @@ static void rank_cards (mpz_t **c, int no, mpz_srcptr N, const int_cl_t *d,
 static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
    mpz_srcptr N, mpz_t *card, mpz_t *l_list, int_cl_t *d, int no_card,
    const unsigned int *h, unsigned int root_penalty, const int delta,
-   bool debug, cm_stat_t stat)
+   const ecpp_path *path, bool debug, cm_stat_t stat)
    /* For the no_card discriminants in d, card is supposed to contain
       corresponding curve cardinalities and l_list their non-smooth parts.
       The function tests whether one of them is suitable to perform one
@@ -997,14 +1025,21 @@ static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
       size_l = mpz_sizeinbase (l_list [i], 2);
       if (   size_l <= size_N - delta
           && size_l >= size_N / 2 + 2) {
+         /* Reject a cycle before ranking and dispatch. If no candidate
+            survives, the caller extends the discriminant search. */
+         int seen = path_index (path, l_list [i]);
+         if (seen >= 0) {
+            if (debug)
+               printf ("    Skipping cycle at link %d to index %d (D=%"PRIicl")\n",
+                     path->length - 1, seen, d [i]);
+            continue;
+         }
          c [no] = (mpz_t *) malloc (2 * sizeof (mpz_t));
          mpz_init_set (c [no][0], l_list [i]);
          mpz_init_set_ui (c [no][1], i);
          no++;
       }
    }
-   c = (mpz_t **) realloc (c, no * sizeof (mpz_t *));
-
    if (no > 0) {
       if (root_penalty)
          rank_cards (c, no, N, d, h, root_penalty);
@@ -1063,7 +1098,7 @@ static int_cl_t contains_ecpp_discriminant (mpz_ptr n, mpz_ptr l,
 
 static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
    uint_cl_t Dmax, uint_cl_t hmax, uint_cl_t hmaxprime, unsigned int *h,
-   unsigned int root_penalty, const int delta,
+   unsigned int root_penalty, const int delta, const ecpp_path *path,
 #ifndef WITH_MPI
    mpz_srcptr primorialB,
 #endif
@@ -1277,7 +1312,7 @@ static int_cl_t find_ecpp_discriminant (mpz_ptr n, mpz_ptr l, mpz_srcptr N,
          }
 
          d = contains_ecpp_discriminant (n, l, N, card, l_list, d_card,
-               no_card, h, root_penalty, delta, debug, stat);
+               no_card, h, root_penalty, delta, path, debug, stat);
 
          for (i = 0; i < no_card; i++)
             mpz_clear (l_list [i]);
@@ -1349,11 +1384,12 @@ static unsigned int root_penalty_bits (void)
    exit (1);
 }
 
-static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
+static bool ecpp1 (mpz_t ***cert, int *depth, mpz_srcptr p, char *filename,
    char* tmpdir, bool onlyread, bool verbose, bool debug, cm_stat_ptr stat)
    /* Compute the first step of the ECPP certificate; this is the downrun
       part with the parameters of the elliptic curves.
-      The return value is a newly allocated array of depth entries, each
+      On error return false. The caller owns any rows read even on error.
+      The output cert is a newly allocated array of depth entries, each
       of which is an array of length 4, containing in this order
       - p_i, a prime to be certified;
       - d_i, the discriminant;
@@ -1404,10 +1440,12 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
          to compute in reasonable time */
    const uint_cl_t hmaxprime = CM_MAX (29, L>>10);
    mpz_t N;
-   mpz_t** c;
+   mpz_t **c = NULL;
+   ecpp_path path = {0};
+   bool ok = false;
    unsigned int *h;
    int_cl_t d;
-   FILE *f;
+   FILE *f = NULL;
    cm_timer_t clock;
    double t, t_old;
    int i;
@@ -1425,15 +1463,38 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
       the file. */
    mpz_init (N);
    *depth = 0;
-   if (filename != NULL)
-      if (cm_file_open_read_write (&f, filename))
-         c = cm_file_read_ecpp_cert1 (depth, p, f, debug, stat);
-      else {
-         cm_file_open_write (&f, filename);
-         c = NULL;
+   if (filename != NULL) {
+      /* Never truncate a checkpoint if opening it for updates fails.
+         The initial read position of a+ differs between platforms. */
+      f = fopen (filename, onlyread ? "r" : "a+");
+      if (!f) {
+         perror (filename);
+         goto done;
       }
-   else
-      c = NULL;
+      rewind (f);
+      c = cm_file_read_ecpp_cert1 (depth, p, f, debug, stat);
+   }
+   if (onlyread && *depth == 0) {
+      fprintf (stderr, "Phase 2 requires a nonempty phase 1 checkpoint.\n");
+      goto done;
+   }
+
+   /* Rebuild the path before resuming or using -2. Do not silently drop
+      rows: a matching phase 2 file may already refer to their indices. */
+   for (i = 0; i < *depth; i++) {
+      int seen;
+      if (i && mpz_cmp (c [i][0], c [i - 1][3]) != 0) {
+         fprintf (stderr, "Disconnected phase 1 checkpoint at link %d.\n", i);
+         goto done;
+      }
+      path_add (&path, c);
+      seen = path_index (&path, c [i][3]);
+      if (seen >= 0) {
+         fprintf (stderr, "Phase 1 cycle at link %d: q first seen at index %d, "
+               "last acyclic prefix length %d.\n", i, seen, i);
+         goto done;
+      }
+   }
 
    if (!onlyread) {
       if (*depth > 0)
@@ -1526,6 +1587,7 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
             for (i = 0; i < 4; i++)
                mpz_init (c [*depth][i]);
             mpz_set (c [*depth][0], N);
+            path_add (&path, c);
             cm_timer_start (clock);
             if (verbose) {
                printf ("Size [%4i]: %6lu bits\n", *depth,
@@ -1533,7 +1595,7 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
                fflush (stdout);
             }
             d = find_ecpp_discriminant (c [*depth][2], c [*depth][3], N, Dmax,
-                  hmax, hmaxprime, h, root_penalty, delta,
+                  hmax, hmaxprime, h, root_penalty, delta, &path,
 #ifndef WITH_MPI
                   primorialB,
 #endif
@@ -1592,12 +1654,14 @@ static mpz_t** ecpp1 (int *depth, mpz_srcptr p, char *filename,
       }
    }
 
+   ok = true;
+done:
    mpz_clear (N);
-
-   if (filename != NULL)
+   if (f != NULL)
       cm_file_close (f);
 
-   return c;
+   *cert = c;
+   return ok;
 }
 
 /*****************************************************************************/
@@ -1932,10 +1996,10 @@ bool cm_ecpp (mpz_srcptr N, const char* modpoldir,
       filename1 = NULL;
       filename2 = NULL;
    }
-   cert1 = ecpp1 (&depth, N, filename1, tmpdir, phases == 2,
+   res = ecpp1 (&cert1, &depth, N, filename1, tmpdir, phases == 2,
                   verbose, debug, stat1);
 
-   if (phases != 1) {
+   if (res && phases != 1) {
       cert2 = (mpz_t **) malloc (depth * sizeof (mpz_t *));
       for (i = 0; i < depth; i++) {
          cert2 [i] = (mpz_t *) malloc (6 * sizeof (mpz_t));
@@ -1996,6 +2060,7 @@ bool cm_ecpp (mpz_srcptr N, const char* modpoldir,
    if (filename != NULL) {
       free (filename1);
       free (filename2);
+      free (filenameprimo);
    }
 
    return res;

@@ -99,6 +99,45 @@ class CheckpointTests(unittest.TestCase):
         self.one.write_bytes(data)
         self.assertEqual(restore(self.src, self.dst, p), {self.one.name: data})
 
+    def test_self_loop_at_start_or_after_one_link(self):
+        # Traces 1 and 3 give the same positive square (4p - 1) / 11.
+        p = (1 + 11 * (2**34 + 1)**2) // 4
+        loop = record(p, -11, p, p)
+        for i, (start, data) in enumerate(((p, loop), (p + 2, record(p + 2, -11, p, p) + loop))):
+            with self.subTest(index=i):
+                self.one.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, f"cycle at link {i}: q first seen at index {i}, "
+                                                        f"last acyclic prefix length {i}"):
+                    restore(self.src, self.dst, start)
+                self.assertEqual(self.one.read_bytes(), data)
+                self.assertFalse(self.dst.exists())
+
+    def test_cycle_closes_at_last_q(self):
+        # Structural CM fixture. For the three links below, 4p - t²
+        # equals 3, 3(m-1)² and 3(m-1)² respectively.
+        m = 2**34
+        start, p, q = m*m - 3*m + 3, m*m - m + 1, m*m + 3
+        self.assertEqual(start.bit_length(), p.bit_length())
+        self.assertEqual(p.bit_length() + 1, q.bit_length())
+        enter = record(start, -3, p, p)
+        forward = record(p, -3, q, q)
+        back = record(q, -3, p, p)
+        cases = ((0, p, forward + back), (1, start, enter + forward + back),
+                 (1, start, enter + forward + back + forward))
+        for i, target, data in cases:
+            with self.subTest(index=i):
+                self.one.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, f"cycle at link {i+1}: q first seen at index {i}, "
+                                                        f"last acyclic prefix length {i+1}"):
+                    restore(self.src, self.dst, target)
+                self.assertEqual(self.one.read_bytes(), data)
+                self.assertFalse(self.dst.exists())
+
+        # A torn final record is never part of the restored prefix. Both
+        # preceding links are resumable despite the increase in bit length.
+        self.one.write_bytes(enter + forward + back[:-1])
+        self.assertEqual(restore(self.src, self.dst, start), {self.one.name: enter + forward})
+
     def test_ten_thousand_digits(self):
         # Structural fixture with t = -1. Avoid changing Python's process-wide
         # maximum decimal conversion length even while constructing the input.

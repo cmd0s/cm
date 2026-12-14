@@ -123,3 +123,22 @@ python3 -B lab/bench.py odzysk-01 --ranks 12 --verify-threads 11 --cases p5000 -
 ```
 
 Dodatkowe testy można uruchomić przez `python3 -B lab/test_checkpoints.py` oraz `python3 -B lab/test_resume_mpi.py`. Drugi test uruchamia cztery procesy MPI lokalnie i symuluje przerwanie zapisu obu faz w katalogach tymczasowych.
+
+### Cykle w pierwszej fazie
+
+MPI dopuszcza czasem przejście do liczby tej samej długości lub o jeden bit dłuższej. Przy wyborze dyskryminantu CM odrzuca każde q równe bieżącej liczbie albo którejkolwiek wcześniejszej liczbie w łańcuchu. Porównuje dokładne wartości przed sortowaniem i testami PRP. Dla q mniejszego od dotychczasowego minimum wystarcza jedno porównanie. Jeśli w partii nie ma odpowiedniego kandydata, CM rozszerza poszukiwania. Ochrona działa niezależnie od ustawień MPI i kary za koszt pierwiastków.
+
+Przy wznowieniu CM sprawdza ciągłość i powtórzenia także dla ostatniego q zapisanego w `proof.cert1`. W trybie `-2` robi to przed otwarciem plików wynikowych. Komunikat `Phase 1 cycle at link 69: q first seen at index 68, last acyclic prefix length 69` oznacza, że indeksy liczone są od zera i pierwsze 69 rekordów nie zawiera cyklu. Program kończy pracę z błędem i zachowuje pliki. Do odzyskania takiej próby służy kopia samych kompletnych rekordów pierwszej fazy sprzed powtórzenia w nowym katalogu. Nie należy przenosić starego `proof.cert2`, ponieważ po zmianie ścieżki numery zadań mogą oznaczać inne krzywe. Skrypt `bench.py --resume` nadal wymaga tej samej kompilacji i odrzuca uszkodzone ścieżki.
+
+Krótki test `python3 -B lab/test_cycle_mpi.py` sprawdza samopętlę oraz powrót z większej liczby do mniejszej dla D = −3. Uruchamia cztery procesy na tym samym komputerze, sprawdza dowody w CM i GP oraz porównuje pola Primo. Testuje też odrzucenie zapętlonego pliku bez zmian na dysku.
+
+Przypadek `p5432` to (10^5441 + 619) / 5394101173. W pierwotnej próbie po 68 ogniwach MPI wybierało na przemian dwie liczby 4607-cyfrowe dla D = −667. Pełny test dla tej liczby można powtórzyć w pustym katalogu serii. Polecenia nie wysyłają certyfikatu do FactorDB.
+
+```sh
+caffeinate -s python3 -B lab/bench.py cykl-01 --cases p5432 --profiles fixed24 --ranks 8 --verify-threads 7
+python3 -B lab/report.py cykl-01
+```
+
+W [teście z 14 grudnia 2026](cycle-5432.csv) pierwsze 69 wierszy matematycznych (p, D, rząd, q) było identycznych z pierwotną próbą. Przy 70. przejściu nowa wersja pominęła powrót do indeksu 68 i wybrała D = −1 986 580. Długość spadła z 15 301 do 15 278 bitów. Ten sam wynik dało wznowienie z kopii pierwszych 69 wierszy. Pełny stary plik zawierający cykl został odrzucony bez zmian.
+
+Nowy przebieg od zera zakończył się bez interwencji po 444 ogniwach. CM wraz z kontrolą potrzebował 4697,49 s, a osobny proces GP kolejnych 120,83 s. Łącznie to 1 godz. 20 min 18 s. Sprawdzono także powiązanie plików obu faz i eksport Primo. Jest to test poprawności. Wcześniejszy publiczny dowód liczy 445 ogniw, ponieważ do ominięcia cyklu wykorzystano wtedy krok wersji szeregowej. Oba dowody dotyczą tej samej liczby.

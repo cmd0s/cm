@@ -105,7 +105,11 @@ def audit(path):
     # Hash only the mathematical rows (p, D, order, q). Timers and
     # speculative test counts differ between runs and MPI schedules.
     chain_digest = hashlib.sha256(json.dumps(chain, separators=(",", ":")).encode()).hexdigest()
+    seen = {n}
     for i, ((p, _, order, q), row) in enumerate(zip(chain, cert)):
+        if q in seen:
+            raise ValueError(f"Phase 1 cycle at link {i}: {path}")
+        seen.add(q)
         if (row[:3] != [p, p + 1 - order, order // q] or order % q
                 or (i+1 < len(cert) and cert[i+1][0] != q)
                 or (i+1 == len(cert) and q.bit_length() > 64)):

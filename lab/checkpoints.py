@@ -33,6 +33,7 @@ def _rows(prefix, count):
 
 def _validate(first, second, target):
     chain = []
+    first_index = {target: 0}
     for p, d, order, q in _rows(first, 4):
         # Upstream MPI allows a step with no gain and even a one-bit increase.
         if (p != target or p.bit_length() <= 64 or p % 2 == 0
@@ -44,7 +45,15 @@ def _validate(first, second, target):
         square, remainder = divmod(4*p - t*t, -d)
         if remainder or square <= 0 or math.isqrt(square)**2 != square:
             raise ValueError(f"Invalid phase 1 discriminant or trace at {len(chain)}")
+        # Check the destination now, including the final q of a stopped run.
+        # The first repeated value closes a cycle even without another row.
+        if q in first_index:
+            raise ValueError(
+                f"Phase 1 cycle at link {len(chain)}: q first seen at index {first_index[q]}, "
+                f"last acyclic prefix length {len(chain)}"
+            )
         chain.append((p, t, order // q))
+        first_index[q] = len(chain)
         target = q
 
     # MPI persists completed links in arrival order, possibly with gaps.

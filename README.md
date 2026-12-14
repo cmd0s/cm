@@ -26,7 +26,14 @@ lab/build-mac.sh candidate
 make -C .cm-lab/candidate -j8 check
 python3 -B lab/test-local.py
 python3 -B lab/test_checkpoints.py
+python3 -B lab/test_cycle_mpi.py
+python3 -B lab/test_resume_mpi.py
 ```
+
+The last two tests launch four MPI processes on localhost. The ECPP search
+automatically skips candidates that would return to a number already on
+the current path. It rejects cyclic checkpoints before resuming either phase.
+See the [cycle regression and recovery notes](lab/README.md#cykle-w-pierwszej-fazie).
 
 Local builds and individual proof files stay in the ignored `.cm-lab/` directory. Only use fresh benchmark labels. The experimental options are off by default. For the standard source build, install the upstream prerequisites and GNU Autotools, run `autoreconf -fi` and follow [INSTALL](INSTALL).
 
