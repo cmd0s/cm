@@ -1,5 +1,7 @@
 # ECPP · weryfikacja, dyskryminanty i liczba procesów
 
+**Pełny dowód pierwszości 10^9999 + 33603 z dwiema kontrolami zajął 11 godz. 8 min 54 s.** Certyfikat zawiera 805 ogniw. [Wyniki pięciu prób i skróty SHA-256](long-mpi.csv) · [Koszty według długości liczby](long-mpi-size.csv).
+
 Zmiany w [silniku CM](../lib/ecpp.c) i [weryfikatorze](../lib/pari.c) wprowadzono w commicie `8168ca2`. Badamy ten sam wariant MPI na jednym MacBooku Pro M4 Max (12 rdzeni wydajnościowych, 4 energooszczędne, 64 GiB RAM). Wszystkie próby wykonano lokalnie, bez GPU. Każda konfiguracja MPI ma jednego koordynatora. Pozostałe procesy wykonują przydzielone zadania. System operacyjny decyduje, na których rdzeniach pracują.
 
 ## 1. Wielowątkowa kontrola tego samego pliku
@@ -84,3 +86,33 @@ Licznik testów prawdopodobnej pierwszości (PRP) na 5000 cyfrach spadł z 81 79
 | 1–4000 | ranked12 | 304 | 45 220 | 353,45 s | 574,00 s |
 
 W najdroższym przedziale przybyło 6203 testów i 170,87 s pracy nad PRP. Na mniejszych liczbach ubyło 10 283 testów, co dało oszczędność 70,16 s. Łącznie testy trwały o 100,72 s dłużej. Przy kolejnym eksperymencie warto wyceniać utratę bitów redukcji według zmierzonego kosztu testów na danej długości p. Ocena takiej reguły wymaga kolejnych wejść.
+
+## Pełny dowód dla 10 000 cyfr
+
+Próbę `p10000-fixed24-1` rozpoczęto 13 grudnia 2026 o 17:25:46 czasu warszawskiego. Obliczenia trwały bez wznowień do 14 grudnia. CM sprawdził dowód przy zapisie, a osobny proces GP potwierdził zapisany plik za pomocą `primecertisvalid`. Oba sprawdzenia korzystają z PARI. Audyt potwierdził powiązanie wszystkich 805 ogniw, zgodność z dokładnym wejściem oraz pola eksportu Primo. Ostatnie q wynosi 617 189 590 649. Programu Primo nie uruchamiano.
+
+| Pomiar | Czas rzeczywisty | Sekundy |
+|---|---:|---:|
+| Faza 1, szukanie łańcucha | 8 godz. 59 min 0 s | 32 340,25 |
+| Faza 2, budowa krzywych i punktów | 1 godz. 48 min 28 s | ok. 6508 |
+| Kontrola CM na 11 wątkach | 10 min 38 s | 638,39 |
+| Cały proces CM łącznie z kontrolą | 10 godz. 58 min 15 s | 39 494,61 |
+| Dodatkowa kontrola GP na 11 wątkach | 10 min 39 s | 639,45 |
+| **CM i GP razem** | **11 godz. 8 min 54 s** | **40 134,06** |
+
+Czas całego procesu CM obejmuje też uruchomienie, wstępny test i zapis. Czas fazy 2 pochodzi z komunikatu MPI o zakończeniu fazy, który ma rozdzielczość jednej sekundy. W CSV pole `phase2_s` pozostaje puste, bo MPI zapisuje ostatni plik stanu przed zatrzymaniem tego zegara. Czas CM i GP nie obejmuje późniejszego audytu w Pythonie.
+
+* Faza 1 wykonała 317 983 testy PRP. Zajęły 23 228,29 s, czyli 71,8% czasu fazy i 57,9% całego pomiaru. Na 169 kroków z p powyżej 8000 cyfr przypadło 14 383,11 s samych testów PRP.
+* W fazie 2 ponownie widać koncentrację kosztu. Na 336 z 805 kroków z największym czynnikiem pierwszym liczby klas co najmniej 11 przypadło 36 830,15 z 51 903,13 s CPU szukania pierwiastków, czyli 71,0%.
+* Do osiągnięcia 8 godzin zabrakło oszczędności 3 godz. 8 min 54 s. Nawet pominięcie całego czasu fazy 2 nie dałoby takiego zysku. Gdyby na tym samym łańcuchu skrócić sam czas PRP o połowę, przy stałych pozostałych kosztach wynik wyniósłby ok. 7 godz. 55 min 20 s. To wyliczenie warunkowe. Nie zmierzono takiego przyspieszenia.
+
+Wszystkie pięć prób rozpoczęto z tym samym plikiem wykonywalnym MPI o SHA-256 `124e1b7e7461b55107dac424837c3cd1a191ddf1016081251589e5cb9d2373f2`. W czasie ostatniej próby zmieniono oznaczenie wersji i opis eksportu w repozytorium w commicie `6e180a3`. Działające procesy tej serii i nagłówki zapisanych certyfikatów podają jeszcze `0.4.4`. Próby mierzą zmodyfikowany kod z `8168ca2` sprzed zmiany oznaczenia. Oryginalne pliki zachowano bez zmian.
+
+Z lokalnych plików serii można odtworzyć obie tabele poleceniami
+
+```sh
+python3 -B lab/report.py s2-long > .cm-lab/logs/s2-long.csv
+python3 -B lab/report.py --by-size s2-long > .cm-lab/logs/s2-long-size.csv
+cmp .cm-lab/logs/s2-long.csv lab/long-mpi.csv
+cmp .cm-lab/logs/s2-long-size.csv lab/long-mpi-size.csv
+```
