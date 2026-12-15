@@ -1,0 +1,25 @@
+OneMoreCurve changes to Andreas Enge's CM 0.4.4
+
+2026-12-14  CM 0.4.4-omc2
+
+  * Skip repeated numbers during the ECPP search and reject cyclic or
+    disconnected phase 1 checkpoints before resuming.
+  * Build the prime table with an odd-only sieve and reuse temporary
+    integers when computing curve orders.
+  * Add optional adaptive MPI bounds, candidate ordering heuristics and
+    small-base modular exponentiation using a pinned FLINT routine.
+  * Add tools for sampling one search step and overlapping proof phases.
+
+2026-12-13  CM 0.4.4-omc1
+
+  * Fix the last partial batch of MPI probable prime tests and add an
+    optional dynamic scheduler.
+  * Add configurable smoothness bounds, point scaling, candidate ranking
+    and threaded certificate verification.
+  * Check the final prime and the strict ECPP bound. Return failure for
+    incomplete or invalid proofs in ecpp-check.
+  * Add local benchmarks, checkpoint recovery and regression tests.
+  * Distinguish the fork in the version string and Primo export while
+    preserving the original CM project URL and author credit.
+
+See NEWS for upstream releases and the Git history for individual changes.

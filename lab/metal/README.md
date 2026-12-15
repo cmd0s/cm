@@ -1,15 +1,19 @@
-# Metal na M4 Max · test Millera–Rabina przy podstawie 2
+# Base-2 Miller–Rabin on Apple M4 Max with Metal
 
-To osobny eksperyment dla nieparzystych liczb od 3 do 2¹⁰²⁴ − 1
-(do 309 cyfr). Nie zmienia biblioteki CM, kolejki MPI ani certyfikatów.
-Wynik 1 oznacza przejście testu przy podstawie 2. Przechodzi go również
-2047 = 23 × 89. Do potwierdzenia pierwszości nadal potrzebny jest dowód.
+This standalone experiment tests odd integers from 3 through 2¹⁰²⁴ − 1
+(up to 309 decimal digits). It runs independently of the CM library, MPI
+queue and certificate generation.
 
-## Uruchomienie
+A result of `1` means the input passed the strong probable prime test to
+base 2. The composite **2,047 = 23 × 89** also passes. Establishing
+primality still requires a proof.
 
-Na macOS potrzebne są Clang, Foundation, Metal i GMP. Skrypt domyślnie
-szuka GMP w `/opt/homebrew/opt/gmp`. Ścieżkę można ustawić przez
-`GMP_PREFIX`. Plik wykonywalny powstaje w katalogu tymczasowym.
+## Run the probe
+
+The GPU version requires macOS, Clang, Foundation, Metal and GMP. The
+[script](run.sh) looks for GMP in `/opt/homebrew/opt/gmp` by default.
+Set `GMP_PREFIX` to override that location. The executable is built in a
+temporary directory. Run these commands from the repository root.
 
 ```sh
 lab/metal/run.sh check
@@ -19,60 +23,70 @@ lab/metal/run.sh bench 128 4096 7
 lab/metal/run.sh --cpu-only check
 ```
 
-Polecenie `numbers` przyjmuje do 32 liczb dziesiętnych. Parametry `bench`
-to liczba bitów (16–1024), liczba kandydatów (1–8192) i liczba powtórzeń
-(1–7). Aby ograniczyć koszt pojedynczego wywołania GPU, skrypt wymaga
-`bity × liczba_kandydatów × ceil(bity / 16)² ≤ 2²⁷`.
+- `check` compares the implementations on the test cases described below.
+- `numbers` accepts up to 32 decimal integers and prints each result.
+- `series` runs the six benchmark configurations in the table below.
+- `bench BITS COUNT REPEATS` accepts 16–1,024 bits, 1–8,192 candidates
+  and 1–7 repetitions. To bound the work per dispatch, the probe requires
+  `BITS × COUNT × ceil(BITS / 16)² ≤ 2²⁷`.
 
-Przy braku urządzenia Metal program zwraca kod 77. Opcja `--cpu-only`
-kompiluje wersję C z GMP, również bez Objective-C i Metal. Wtedy wynik
-`Metal=SKIP` informuje o pominięciu GPU. Na badanym Macu urządzenie było
-widoczne poza piaskownicą.
+The GPU version exits with code 77 if no Metal device is available. On the
+test machine the device was accessible outside the sandbox. The
+`--cpu-only` option builds a C version with GMP, without Objective-C or
+Metal. It reports `Metal=SKIP` when it skips the GPU comparison.
 
-## Co sprawdzamy
+## Correctness checks
 
-[mr2.h](mr2.h) zawiera wspólny kod C i Metal. Jeden wątek obsługuje
-jednego kandydata. Kwadratowanie Montgomery’ego stosuje podstawę 2¹⁶.
-Wtedy iloczyn dwóch cyfr, poprzednia cyfra wyniku i przeniesienie mieszczą
-się łącznie w 32 bitach. Mnożenie przez podstawę testu zastępuje podwojenie
-modulo n. [probe.m](probe.m) niezależnie wyznacza ten sam predykat przy
-użyciu `mpz_powm` i kolejnych kwadratów modulo n w GMP. Niezgodność
-któregokolwiek wyniku kończy próbę błędem.
+[mr2.h](mr2.h) contains the code shared by C and Metal. Each GPU thread
+handles one candidate. Montgomery squaring uses radix 2¹⁶ so the product of
+two digits plus the previous result digit and the carry fits in 32 bits.
+Modular doubling replaces multiplication by the test base.
+[probe.m](probe.m) independently implements the same test using GMP's
+`mpz_powm` and successive modular squarings. Any disagreement fails the run.
 
-14 grudnia 2026 na Apple M4 Max z GMP 6.3.0 polecenie `check` dało
-zgodne wyniki w GMP, C i Metal dla 33 163 przypadków. Obejmują wszystkie
-32 767 liczb nieparzystych od 3 do 65 535, po 73 przypadki dla szerokości
-32, 64, 128, 256 i 512 bitów oraz 31 dla 1024 bitów. Większe zestawy
-zawierają liczby sąsiadujące z potęgami dwójki i deterministyczne próbki.
-Sprawdzono także siedem jawnych wejść z polecenia `numbers` powyżej.
+On December 14, 2026, `check` reported matching GMP, C and Metal results
+for **33,163 cases** on an Apple M4 Max with GMP 6.3.0.
 
-## Pomiar przepustowości
+- All 32,767 odd integers from 3 through 65,535.
+- 73 cases at each of 32, 64, 128, 256 and 512 bits.
+- 31 cases at 1,024 bits.
 
-Jedna lokalna seria `series` na tym samym Macu. Punktem odniesienia
-był jeden wątek GMP. Oba warianty przetwarzają ten sam zestaw liczb
-o ustalonej długości w każdym powtórzeniu. Generator GMP używa ziarna
-20261214 i dla co szesnastej pozycji wykonuje `mpz_nextprime`.
-Przepustowość to liczba wszystkich testów podzielona przez sumę czasów
-rzeczywistych z powtórzeń. Dla Metal wliczono alokację buforów, pakowanie
-z GMP, wysyłkę, oczekiwanie i odczyt. Przygotowanie danych, kompilacja,
-rozgrzewka i porównania wyników są poza pomiarem.
+The larger test sets include values near powers of two and deterministic
+samples. The seven explicit inputs in the `numbers` example were also
+checked separately.
 
-| Bity | Kandydaci w partii | Powtórzenia | GMP/s | Metal/s | Metal / GMP |
+## Throughput
+
+The table shows one `series` run on the same Mac, using a single GMP
+thread as the baseline. Both implementations process the same fixed-width
+batch in each repetition. The GMP random generator uses seed `20261214`
+and the probe calls `mpz_nextprime` for every sixteenth candidate, starting
+at index zero.
+
+Throughput is the total number of tests divided by the sum of elapsed
+times across repetitions. Metal timings include buffer allocation, packing
+GMP inputs, dispatch, waiting for completion and reading results. Input
+generation, compilation, warm-up and result comparisons are outside the
+timed interval.
+
+| Bits | Candidates per batch | Repetitions | GMP tests/s | Metal tests/s | Metal / GMP |
 |---:|---:|---:|---:|---:|---:|
-| 128 | 11 | 7 | 320 833 | 20 387 | 0,064× |
-| 128 | 512 | 7 | 384 096 | 792 745 | 2,064× |
-| 128 | 4096 | 7 | 393 549 | 4 415 152 | 11,219× |
-| 256 | 2048 | 7 | 128 281 | 683 383 | 5,327× |
-| 512 | 256 | 7 | 34 756 | 30 092 | 0,866× |
-| 1024 | 32 | 3 | 6264 | 175 | 0,028× |
+| 128 | 11 | 7 | 320,833 | 20,387 | 0.064× |
+| 128 | 512 | 7 | 384,096 | 792,745 | 2.064× |
+| 128 | 4,096 | 7 | 393,549 | 4,415,152 | 11.219× |
+| 256 | 2,048 | 7 | 128,281 | 683,383 | 5.327× |
+| 512 | 256 | 7 | 34,756 | 30,092 | 0.866× |
+| 1,024 | 32 | 3 | 6,264 | 175 | 0.028× |
 
-Dla 128 bitów wynik wyraźnie zależał od wielkości partii. Dla pozostałych
-szerokości zmieniały się oba parametry, więc nie da się z tej tabeli
-wyznaczyć samego wpływu długości liczby. Krótkie pomiary mogą się wahać.
+At 128 bits, throughput depended strongly on batch size. At larger widths,
+both input width and batch size changed, so the table cannot isolate the
+effect of width. Short timings may vary.
 
-**Na razie pozostawiamy prototyp osobno.** W [CM](../../lib/nt.c)
-test przy podstawie 2 jest używany od 3000 bitów. Dla mniejszych liczb
-CM wywołuje `mpz_probab_prime_p`. Nie sprawdziliśmy rozmiarów rzędu
-33 tys. bitów, pracy z 11 procesami obliczeniowymi ani kosztu testowania
-nadmiarowych kandydatów po znalezieniu pierwszego trafienia. Powyższych
-współczynników nie można przenieść na czas pełnego dowodu.
+## Relevance to ECPP
+
+The prototype remains separate from CM. [CM's primality test](../../lib/nt.c)
+uses the specialized base-2 test starting at 3,000 bits and calls
+`mpz_probab_prime_p` for smaller inputs. The probe covers at most 1,024
+bits. These runs did not measure inputs near 33,000 bits, execution with
+11 workers or the cost of testing surplus candidates after the first
+success. The throughput ratios therefore cannot predict full proof times.

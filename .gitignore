@@ -43,7 +43,23 @@ myconfigure
 stamp-h1
 
 
-# Local CM builds, benchmark working files and certificates
+# Local CM builds, distribution archives and benchmark outputs
 /.cm-lab/
+/cm-*.tar.gz
 __pycache__/
 *.py[cod]
+
+# Local configuration and macOS metadata
+.DS_Store
+.env
+.env.*
+!.env.example
+
+# Files from direct ECPP runs outside .cm-lab/
+/proof
+*.cert1
+*.cert2
+*.primo
+cm_h.dat
+cm_prim_*.dat
+cm_factor_*.dat

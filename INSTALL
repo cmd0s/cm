@@ -1,7 +1,32 @@
-In the simplest case, CM is installed by the commands
-   ./configure; make; make install
-   
-For more details, in particular concerning required libraries, please see
-the texinfo documentation provided with the software or available at the
-website https://www.multiprecision.org/cm/ .
+Building CM from a Git checkout
+==============================
 
+Use a C99 compiler, make, zlib, GMP, MPFR, MPC, MPFRCX (0.6.3 or later)
+and PARI/GP built with GMP. Install the development headers as well as
+the libraries. FLINT is optional for the standard build. For MPI, install
+an MPI implementation with a C compiler wrapper and add --enable-mpi to
+the configure command.
+
+A Git checkout needs Autoconf 2.69 or later, Automake, Libtool and
+Texinfo (makeinfo).
+Run the following command at the repository root to generate configure
+and the Makefile templates. Skip it for a distribution archive that
+already includes configure.
+
+    autoreconf -fi
+
+Configure, build, test and install into a user-owned directory.
+
+    ./configure --prefix="$HOME/.local"
+    make
+    make check
+    make install
+
+Run ./configure --help for library search paths and other options. For
+example, use --with-mpfrcx=DIR if MPFRCX is installed under DIR.
+
+The Git checkout also includes a separate Apple Silicon build and test
+guide in lab/README.md. That procedure uses its own build directories and
+the generated files from a checksum-verified CM release archive.
+
+For more details, see doc/cm.texi or https://www.multiprecision.org/cm/ .

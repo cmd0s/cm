@@ -1,3 +1,11 @@
+CM 0.4.4-omc2
+=============
+
+This experimental fork of Andreas Enge's CM includes ECPP performance
+and MPI changes by OneMoreCurve. See INSTALL for a standard build.
+In a Git checkout, README.md includes a worked proof and links to the
+benchmark guide, tests and results.
+
 The CM software implements the construction of ring class fields of
 imaginary quadratic number fields and of elliptic curves with complex
 multiplication via floating point approximations. It consists of libraries
@@ -6,5 +14,5 @@ line applications.
 
 For more details, please see the texinfo documentation provided with
 the software or available at the website
-   http://www.multiprecision.org/cm/
+   https://www.multiprecision.org/cm/
 

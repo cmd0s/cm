@@ -1,46 +1,154 @@
-# Lokalne eksperymenty z CM 0.4.4 na Macu
+# Building and benchmarking CM on Apple Silicon
 
-[Wyniki 0.4.4-omc2 i dobór profilu](OMC2.md) · [Pomiar jednego kroku MPI](STEP.md) · [Równoległa praca obu faz](OVERLAP.md) · [FLINT i GMP](arith/README.md) · [Metal](metal/README.md)
+Use this guide to compare the fork with CM 0.4.4 on a single Mac. For a
+first proof, start with the [quick start](../README.md#prove-a-prime-on-apple-silicon).
+All commands here run from the repository root. Inputs and profiles are
+defined in [bench.py](bench.py).
 
-Skrypty domyślnie budują i uruchamiają wersję w `.cm-lab/omc2`. Aby wznowić starszą próbę z `.cm-lab/candidate`, wybierz `CM_BENCH_BUILD=candidate` i zachowaj tamten plik wykonywalny. Skrypt wznowienia wymaga zgodności jego SHA-256 z zapisem próby.
+- [Builds and tests](#builds-and-tests) · [Running benchmarks](#running-benchmarks)
+- [Profiles](#profiles) · [Candidate ranking](#candidate-ranking) · [Verification](#verification)
+- [Long runs](#long-runs) · [Recovery](#recovery) · [Cycles in phase 1](#cycles-in-phase-1)
+- [Current results](OMC2.md) · [Single steps](STEP.md) · [Overlapping phases](OVERLAP.md) · [GMP and FLINT](arith/README.md) · [Metal](metal/README.md)
 
-[Pierwsza seria](RESULTS.md) · [Pomiary CSV](results.csv) · [Duże liczby na ośmiu procesach](LARGE-MPI.md) · [Weryfikacja, dyskryminanty i długie próby](CPU.md) · [Łatka do czystego CM](cm-0.4.4-local.patch)
+## Builds and tests
 
-Katalog główny zawiera zmienione źródła. Skrypt przygotowujący tworzy lokalną kopię wydania w `.cm-lab/upstream`. W tym repozytorium zmiany są już zastosowane. Historyczna łatka z pierwszej serii obejmuje kod i testy w `lib/` i `tests/`. Można ją nałożyć jeden raz w osobnym katalogu z oryginalnym CM 0.4.4. Skrypty i dane z `lab/` są osobne. Wszystkie polecenia poniżej zakładają katalog główny projektu. Dane wejściowe są lokalne i zdefiniowane w `lab/bench.py`.
-
-## Uruchomienie na tym Macu
-
-Po sklonowaniu wykonaj najpierw kroki z sekcji [Budowa i testy](#budowa-i-testy). Po przygotowaniu obu wersji nowy pomiar można wykonać tak
-
-```sh
-python3 -B lab/bench.py porownanie-01 --cases m2203 m3217 --profiles reference fast24 fast25 --repeat 2
-python3 -B lab/report.py porownanie-01 > .cm-lab/logs/porownanie-01.csv
-```
-
-Każde uruchomienie wymaga nowej etykiety, żeby uniknąć przypadkowego wznowienia starego dowodu. Skrypt wykonuje próby kolejno i odwraca kolejność profili co drugie powtórzenie. Wyniki, logi, dane wejściowe, sumy SHA-256 i certyfikaty trafiają do `.cm-lab/runs/<etykieta>/<liczba>-<profil>-<powtórzenie>/`.
-
-Lokalny test obu kolejek MPI zajmuje osiem procesów, w tym koordynatora. Skrypt wskazuje wyłącznie localhost i komunikację danych przez pamięć współdzieloną. Open MPI wymaga możliwości otwarcia lokalnych gniazd. Przy ośmiu procesach nie uruchamiaj równolegle kolejnego testu ani kompilacji, aby zachować łączny limit.
+Install the Apple Command Line Tools, Homebrew and Python 3.9 or later.
+The scripts look for Homebrew in `/opt/homebrew`. Set `BREW_PREFIX` if your
+installation uses another path. The default build uses eight jobs. Set
+`CM_BUILD_JOBS` to an integer from 1 through 8 to change it.
 
 ```sh
-python3 -B lab/bench.py kolejki-01 --ranks 8 --cases p1001 --profiles fixed24 dynamic24
+brew install gmp mpfr libmpc pari flint open-mpi prrte
+lab/prepare-mac.sh
+lab/build-mac.sh reference
+lab/build-mac.sh omc2
+make -C .cm-lab/reference -j4 check
+make -C .cm-lab/omc2 -j4 check
 ```
 
-Do porównania z oryginalnym CM na dużych liczbach użyj tego samego limitu ośmiu procesów dla obu wersji. Skrypt `paired.py` wymaga pełnej serii pomiarów. Dla każdej liczby oblicza iloraz median, stosunek najlepszego czasu oryginału do najgorszego czasu zmienionej wersji i osobne przyspieszenie w każdej parze. Opcja `--include-gp` dolicza czas dodatkowej kontroli zapisanego dowodu do każdej próby przed policzeniem statystyk.
+[prepare-mac.sh](prepare-mac.sh) downloads missing CM 0.4.4 and MPFRCX
+0.6.3 archives from the upstream project and verifies their SHA-256 hashes.
+It installs MPFRCX in `.cm-lab/prefix` and keeps an existing upstream
+snapshot in `.cm-lab/upstream` intact. [build-mac.sh](build-mac.sh) works
+on copies under `.cm-lab/` and limits PARI to one thread per process
+during computation in both builds.
+
+| Directory under `.cm-lab/` | Source and purpose |
+| --- | --- |
+| `reference/` | CM 0.4.4 from the release archive, for upstream comparisons |
+| `omc2/` | The current checkout, used by default |
+| `candidate/` | An alternative build directory, also used for older runs |
+
+**Keep the binary for any proof you may need to resume.** Rebuilding in
+the same directory can change its hash. To select a preserved older build,
+set `CM_BENCH_BUILD=candidate`. The runner compares the executable's SHA-256
+with the value recorded at the start of the run.
+
+For a fresh checkout, the build script reuses the release's generated
+Autotools files after checking compatibility. Changes beyond the supported
+version string and `EXTRA_DIST` adjustments may require `autoreconf -fi`.
+Changes to the manual require Texinfo. See [INSTALL](../INSTALL) for the
+standard build. For the optional `inv*` profiles, follow the
+[FLINT build instructions](arith/README.md#enable-the-experimental-routine-in-cm).
+
+### Regression tests
+
+Run the serial and file handling tests first.
 
 ```sh
-python3 -B lab/bench.py duze-01 --ranks 8 --cases p1501 p2001 --profiles fixed24 reference --repeat 2
-python3 -B lab/report.py duze-01 > .cm-lab/logs/duze-01.csv
-python3 -B lab/paired.py .cm-lab/logs/duze-01.csv --ranks 8 --cases p1501 p2001 --profile fixed24 --repeat 2
+python3 -B lab/test-local.py
+python3 -B lab/test_checkpoints.py
+python3 -B lab/overlap_test.py
 ```
 
-Do pomiaru samej drugiej fazy użyj ukończonego pliku pierwszej fazy danej liczby. Skrypt skopiuje go do nowego katalogu i sprawdzi, czy jego zawartość pozostała identyczna.
+The following tests each start four local MPI processes. Open MPI needs
+permission to open local sockets. The launchers use `localhost` and shared
+memory for data transfer. The scripts use Homebrew's `opt/prrte/bin`
+directly, so a conflict with another package's `pterm.1` manual page does
+not require overwriting that file.
 
 ```sh
-python3 -B lab/bench.py punkty-01 --cases m2203 --profiles control scaled --repeat 3 \
-    --replay .cm-lab/runs/porownanie-01/m2203-reference-1/proof.cert1
+python3 -B lab/test_cycle_mpi.py
+python3 -B lab/test_resume_mpi.py
+python3 -B lab/test_omc2_mpi.py
 ```
 
-Poza zestawem testowym można wywołać bezpośrednio program. Dla każdej nowej liczby użyj nowej ścieżki wyjściowej. Poniższe polecenie wykonuje kontrolę CM. Dodatkową weryfikację w osobnym procesie GP wykonuje skrypt pomiarowy.
+The tests cover incomplete MPI batches, out-of-order results, point
+construction for discriminants −7, −3 and −4, resuming across changes in
+the bound, invalid settings, altered proofs and mismatched inputs. They
+also check for incomplete or mixed benchmark pairs. The
+[sieve test](test_sieve.c) includes separate build instructions.
+
+### Check the source archive
+
+The Mac build uses `install/` for local executables and libraries.
+On case-insensitive filesystems the build script makes Automake copy
+the `INSTALL` instructions from the source tree when packaging. Run
+this check after installation to confirm that the file in the archive
+matches the tracked instructions.
+
+```sh
+make -C .cm-lab/omc2 dist
+tar -xOf .cm-lab/omc2/cm-0.4.4-omc2.tar.gz cm-0.4.4-omc2/INSTALL | cmp - INSTALL
+```
+
+An archive from this directory contains the benchmark's one-thread PARI
+setting in `lib/pari.c`. For an unmodified copy of the fork's sources,
+use the Git checkout.
+
+## Running benchmarks
+
+Use a fresh label for every series. The runner executes one job at a time
+and reverses profile order on alternate repetitions. Each job gets a
+directory under `.cm-lab/runs/<label>/<case>-<profile>-<repetition>/`.
+The ignored `.cm-lab/` directory holds local inputs, logs, proofs and hashes.
+The CSV files in `lab/` record selected completed experiments.
+
+### Serial comparison
+
+```sh
+python3 -B lab/bench.py serial-01 --cases m2203 m3217 \
+    --profiles reference fast24 fast25 --repeat 2
+python3 -B lab/report.py serial-01 > .cm-lab/logs/serial-01.csv
+```
+
+To isolate point construction, replay phase 2 from a completed phase 1
+checkpoint for the same number. The runner copies the checkpoint into each
+new directory and checks that its bytes stay unchanged.
+
+```sh
+python3 -B lab/bench.py points-01 --cases m2203 --profiles control scaled --repeat 3 \
+    --replay .cm-lab/runs/serial-01/m2203-reference-1/proof.cert1
+```
+
+### MPI comparisons
+
+Compare the two scheduling policies with eight processes, including one
+coordinator. Run each comparison in isolation to keep the CPU load stable.
+
+```sh
+python3 -B lab/bench.py queues-01 --ranks 8 --cases p1001 --profiles fixed24 dynamic24
+```
+
+To compare the fork with upstream, keep the process count the same for
+both builds. [paired.py](paired.py) requires a complete matched series.
+It reports the ratio of medians, the fastest baseline time divided by the
+slowest candidate time and a speedup for each pair. Add `--include-gp` to
+count the extra GP verification time for each job before computing ratios.
+
+```sh
+python3 -B lab/bench.py large-01 --ranks 8 --cases p1501 p2001 \
+    --profiles fixed24 reference --repeat 2
+python3 -B lab/report.py large-01 > .cm-lab/logs/large-01.csv
+python3 -B lab/paired.py .cm-lab/logs/large-01.csv --ranks 8 \
+    --cases p1501 p2001 --profile fixed24 --repeat 2
+```
+
+### Direct command-line use
+
+Use a new output path for each number. CM looks for earlier checkpoints
+with the same basename. The following example includes CM's `-c` check.
+The separate GP check is part of the Python runner.
 
 ```sh
 dest=$(mktemp -d "$PWD/.cm-lab/proof.XXXXXXXX") &&
@@ -48,102 +156,232 @@ dest=$(mktemp -d "$PWD/.cm-lab/proof.XXXXXXXX") &&
     .cm-lab/omc2/install/bin/ecpp -v -c -n '10^1000+453' -f "$dest/proof"
 ```
 
-## Warianty
+## Profiles
 
-- `reference` używa oryginalnego algorytmu CM. `control` używa zmienionego programu bez eksperymentalnych przełączników. Obie lokalne kompilacje ograniczają PARI do jednego wątku na proces w kopii `lib/pari.c` używanej tylko do budowania.
-- `adaptive` włącza `CM_ECPP_ADAPTIVE_B=1`. Zamiast jednorazowego wyboru granicy usuwania małych czynników na podstawie początkowej liczby, program aktualizuje ją przy przejściach do krótszych liczb w łańcuchu, również po wznowieniu. Dla bieżącej długości L w bitach wyznacza wykładnik `min(limit, 3 * ceil(log2(L)) - 11)`. Zmiana B zmienia również minimalny wymagany spadek liczby bitów.
-- `cap24` i `cap25` dodatkowo ograniczają B do odpowiednio 2^24 i 2^25. `CM_ECPP_MAX_B_BITS` przyjmuje liczby 20–31, domyślnie 31. Sam limit bez adaptacji też działa.
-- `scaled` włącza `CM_ECPP_SCALE_POINT=1`. Dla niezerowej reszty kwadratowej r = u³ + Au + B nad ciałem pierwszym punkt (ru, r²) leży na izomorficznej krzywej o współczynnikach (Ar², Br³). Pozwala to ominąć pierwiastek modularny. Pozostają mnożenie przez kofaktor, sprawdzenie równania i test rzędu. Przy niepowodzeniu w najwyżej 64 próbach program wraca do pierwotnej metody. `fast24` i `fast25` łączą odpowiedni profil `cap` z `scaled`.
-- W MPI poprawka indeksu ostatniej niepełnej partii testów prawdopodobnej pierwszości działa zawsze. Dla 10 kandydatów i 4 pracowników stary kod po partiach 0–3 i 4–7 ponownie wysyłał 4–5 zamiast 8–9. Teraz każdy kandydat ma stały indeks. `CM_ECPP_MPI_DYNAMIC=1` pozwala wysyłać kolejne zadania bez czekania na całą partię. Wynik odpowiada najmniejszemu poprawnemu indeksowi po zebraniu odpowiedzi.
-- `fixed24` i `dynamic24` ustawiają `CM_ECPP_MPI_B_BITS=24` i różnią się kolejką. W MPI parametr 20–29 określa szerokość przedziału na pracownika jako potęgę dwójki, domyślnie 29. Efektywne B to ta szerokość razy liczba pracowników w grupie. W lokalnych testach każdy pracownik ma własną grupę. Poza domyślnym wykładnikiem 29 program omija stary dyskowy bufor iloczynów liczb pierwszych. Warianty MPI w tej serii nie stosują adaptacji ani skalowania punktu.
+`reference` selects upstream CM. `control` runs the fork with experimental
+options disabled. The runner clears inherited `CM_ECPP_*` variables before
+applying the selected profile.
 
-## Budowa i testy
+### Serial profiles
 
-Wymagane są narzędzia wiersza poleceń Apple, Python 3, Homebrew oraz pakiety `gmp mpfr libmpc pari flint open-mpi prrte`. Skrypty używają `/opt/homebrew` lub wartości `BREW_PREFIX`. Przygotowanie pobiera brakujące archiwa MPFRCX 0.6.3 i CM 0.4.4 z serwera projektu i weryfikuje je przez SHA-256. Istniejąca kopia oryginału pozostaje bez zmian. W świeżym klonie skrypt budujący korzysta z plików wygenerowanych przez Autotools dla wersji 0.4.4. Zmiany w konfiguracji budowy wykraczające poza wpisy EXTRA_DIST wymagają ponownego wygenerowania plików przez `autoreconf -fi`. MPFRCX jest instalowany w `.cm-lab/prefix`. Liczbę zadań kompilacji można ograniczyć zmienną `CM_BUILD_JOBS` od 1 do 8.
+- `adaptive` sets `CM_ECPP_ADAPTIVE_B=1`. CM updates the smoothness bound
+  `B` for removing small factors as the chain descends, including on resume.
+  For current bit length `L`, the exponent of 2 is
+  `min(cap, 3 × ceil(log2(L)) − 11)`. Changing `B` also changes the minimum
+  required reduction in bit length.
+- `cap24` and `cap25` limit the adaptive bound to 2²⁴ and 2²⁵ respectively.
+  `CM_ECPP_MAX_B_BITS` accepts 20–31 and defaults to 31. The cap also works
+  with a fixed bound.
+- `scaled` sets `CM_ECPP_SCALE_POINT=1`. If `r = u³ + Au + B` is a nonzero
+  square in the prime field, `(ru, r²)` lies on an isomorphic curve with
+  coefficients `(Ar², Br³)`. This avoids a modular square root while
+  retaining cofactor multiplication, the curve equation check and the order
+  test. After 64 unsuccessful attempts, CM falls back to the original method.
+- `fast24` and `fast25` combine the corresponding `cap` profile with `scaled`.
+
+### MPI profiles
+
+With ten candidates and four workers, upstream could dispatch indices
+0–3, then 4–7, then 4–5 again, skipping 8–9. The fork always assigns
+stable indices to probable prime (PRP) tests. With `CM_ECPP_MPI_DYNAMIC=1`,
+workers receive new tasks without waiting for the whole batch. The result
+still uses the lowest successful index after collecting the replies.
+
+`fixed24` and `dynamic24` both set `CM_ECPP_MPI_B_BITS=24` and differ only
+in scheduling. This setting gives the exponent of the interval width per
+worker. It accepts 20–29 and defaults to 29. Multiply the width by the
+number of workers in the group to get `B`. In the local runs, each worker
+has its own group. CM bypasses the on-disk prime product cache for
+exponents other than 29. Neither profile enables adaptation or point
+scaling. See [omc2 profiles](OMC2.md#benchmark-profiles) for adaptive MPI
+bounds, tie-breaking, deferred candidates and optional modular powering.
+
+## Candidate ranking
+
+The `ranked12`, `ranked24` and `ranked48` profiles keep the `fixed24` bound
+and set `CM_ECPP_ROOT_PENALTY` to 12, 24 or 48 bits. Here the number denotes
+the maximum penalty. The setting accepts 0–64 and defaults to 0, preserving
+the original ordering.
+
+With a positive penalty `P`, CM sorts decreasing links by candidate bit
+length plus an estimate of root-finding cost. The largest prime factor of
+the class number determines the penalty.
+
+| Largest prime factor | Added bits |
+| --- | --- |
+| Up to 5 | 0 |
+| 7 | `ceil(P/4)` |
+| 11–17 | `ceil(P/2)` |
+| 19 or larger | `P` |
+
+The exact candidate value and the original job index break ties. MPI keeps
+nondecreasing steps as a last resort. Ranking changes the order of the
+search without removing candidates or weakening proof requirements.
+
+## Verification
+
+The runner uses one PARI thread per process while computing. For the
+fork's MPI runs, `--verify-threads N` sets `CM_ECPP_VERIFY_THREADS=N` for
+CM's final `-c` check and uses the same thread count in the separate GP
+process after MPI exits. CM restores the previous limit after verification.
+Use one thread for the serial and reference builds.
+
+CM enforces `q > (N^(1/4) + 1)^2` and tests the final `q` for primality.
+It rejects empty certificates. Both `ecpp` and `ecpp-mpi` report a failed
+`-c` check through their exit status. The standalone `ecpp-check` exits
+with status 0 only for a complete valid CM or PARI proof. The two
+verification processes both use PARI. [report.py](report.py) also checks
+the Primo export against the saved proof without running Primo.
+
+The following series runs `fixed24` and `ranked24` in A, B, B, A order.
+To compare process counts, change `--ranks` in both commands, keep the
+seven verification threads and choose a new label. The last command
+measures verification alone using a previously verified local run.
 
 ```sh
-lab/prepare-mac.sh
-lab/build-mac.sh reference
-lab/build-mac.sh omc2
-make -C .cm-lab/reference -j8 check
-make -C .cm-lab/omc2 -j8 check
-python3 -B lab/test-local.py
-python3 -B lab/test_omc2_mpi.py
-```
-
-Testy dodatkowe sprawdzają kolejność wyników MPI, niepełną partię, konstrukcję punktów dla wyróżników −7, −3 i −4, wznowienie na granicy 1024 bitów, błędne limity B oraz odrzucenie zmienionego certyfikatu lub niezgodnej liczby. Sprawdzają też pliki drugiej fazy zapisane w kolejności kończenia zadań oraz odrzucenie niekompletnych lub pomieszanych par pomiarowych. Osobno sprawdzono na czystej kopii zastosowanie łatki, kompilację, `make check` i obecność nowych plików w `make dist`.
-
-Na komputerze użytym w pierwszej serii Homebrew doinstalował brakujące biblioteki i zależności oraz zaktualizował libevent z 2.1.12_1 do 2.1.13_1. Przy łączeniu pakietu PRRTE wystąpił konflikt strony podręcznika `pterm.1` z PuTTY. Plik PuTTY został zachowany. Skrypty odwołują się bezpośrednio do katalogu `opt/prrte/bin`. Linker ostrzegał o wersji docelowej macOS 26.1 przy bibliotekach dla 27.0. Testy dotyczą macOS 27.2.1 na tym komputerze.
-
-## Weryfikacja wielowątkowa, wybór dyskryminantu i długie pomiary
-
-Profil `fixed24` utrzymuje B = 2^24 w próbach z 8, 12 i 16 procesami Open MPI na tym Macu. Profil `ranked24` stosuje tę samą granicę i dodatkowo ustawia `CM_ECPP_ROOT_PENALTY=24`. W nazwach `ranked12`, `ranked24` i `ranked48` liczba oznacza maksymalną karę w bitach, niezależną od wykładnika B. Domyślna kara wynosi 0 i zachowuje dotychczasowe sortowanie. Opcja środowiskowa przyjmuje liczby 0–64.
-
-Dla dodatniej kary P sortujemy dopuszczalne malejące ogniwa według długości kandydata w bitach powiększonej o koszt. Dla największego czynnika pierwszego liczby klas ≤5 koszt wynosi 0. Dla 7 jest to P/4 zaokrąglone w górę, dla 11–17 połowa P zaokrąglona w górę, a od 19 pełne P. Przy remisie decydują dokładna wartość kandydata i indeks z oryginalnej kolejności zadań. Kroki bez zmniejszenia liczby pozostają na końcu jako możliwość awaryjna MPI. Reguła nie odrzuca kandydatów i nie zmienia matematycznych warunków dowodu.
-
-W lokalnej kompilacji każdy proces obliczeniowy używa jednego wątku PARI. `--verify-threads N` ustawia `CM_ECPP_VERIFY_THREADS=N` dla końcowego sprawdzenia `-c` oraz tyle samo wątków dla osobnego procesu GP po zakończeniu MPI. Program CM przywraca poprzedni limit po weryfikacji. W trybie szeregowym skrypt pomiarowy używa jednego wątku. Osobny skrypt `verify.py` pozwala mierzyć samą kontrolę na różnych liczbach wątków bez ponownego szukania łańcucha. Wymaga pełnego, zweryfikowanego katalogu próby z tej maszyny.
-
-Poprawiono warunek q > (N^(1/4) + 1)^2 oraz sprawdzanie pierwszości końcowej liczby q. Pusty certyfikat jest błędny. Programy `ecpp` i `ecpp-mpi` zgłaszają błędny wynik `-c` kodem wyjścia. Samodzielny `ecpp-check` zwraca 0 tylko dla poprawnego pełnego dowodu CM lub PARI. Wcześniejsza wersja mogła zwracać 0 po błędzie.
-
-### Porównanie przy tym samym B
-
-Poniższy przykład wykonuje cztery próby w kolejności A, B, B, A. W powtórzeniu można zmienić liczbę procesów, zachowując siedem wątków obu kontroli. Każda seria wymaga nowej etykiety.
-
-```sh
-python3 -B lab/bench.py test12 --ranks 12 --verify-threads 7 --cases p1501 --profiles fixed24 ranked24 --repeat 2
+python3 -B lab/bench.py test12 --ranks 12 --verify-threads 7 \
+    --cases p1501 --profiles fixed24 ranked24 --repeat 2
 python3 -B lab/report.py test12 > .cm-lab/logs/test12.csv
-python3 -B lab/paired.py .cm-lab/logs/test12.csv --cases p1501 --ranks 12 --repeat 2 --baseline fixed24 --profile ranked24 --include-gp
+python3 -B lab/paired.py .cm-lab/logs/test12.csv --cases p1501 --ranks 12 \
+    --repeat 2 --baseline fixed24 --profile ranked24 --include-gp
 python3 -B lab/verify.py .cm-lab/runs/test12/p1501-fixed24-1 --threads 1 7
 ```
 
-### Długie próby i obserwacja
+## Long runs
 
-Seria `large.py` wykonuje po jednym pełnym przebiegu obu profili dla 3000 i 5000 cyfr, w odwrotnej kolejności między tymi liczbami. Wybiera profil o mniejszej sumie czasu CM i GP dla 5000 cyfr, a potem wykonuje jeden pełny dowód 10 000-cyfrowy. Po każdej próbie sprawdza dowód, eksport Primo i pliki stanu. Limit wątków sprawdzania jest o jeden mniejszy niż liczba procesów MPI. Każda próba ma własny katalog. Skrypt utrzymuje limit 12 000 cyfr na konwersje dziesiętne w tym procesie Pythona, limit 7 dni na uruchomienie CM i 24 godziny na GP. Dla długiego zadania pozostaw laptop otwarty i podłączony do zasilania. Narzędzie `caffeinate -s` działa na zasilaniu sieciowym przez czas uruchomionego polecenia.
+[large.py](large.py) runs two profiles on 3,000- and 5,000-digit inputs,
+reversing the order between inputs. It picks the profile with the lower
+combined CM and GP time at 5,000 digits and runs one 10,000-digit proof.
+It audits each proof, Primo export and checkpoint pair. Both verification
+steps use one fewer thread than the number of MPI processes.
+
+Allow up to seven days per CM invocation and 24 hours per GP check. The
+runner limits Python decimal conversions to 12,000 digits. Keep a laptop
+open and connected to power. On AC power, `caffeinate -s` prevents system
+sleep while the command runs.
 
 ```sh
-caffeinate -s python3 -B lab/large.py duze-02 --ranks 12 --ranked ranked24
+caffeinate -s python3 -B lab/large.py large-02 --ranks 12 --ranked ranked24
 ```
 
-Opcja `--ranked ranked12` umożliwia porównanie łagodniejszej kary z `fixed24`. W innym terminalu można odczytać bieżący stan lub wskazać całą serię. W pierwszej fazie liczba kroków do końca jest nieznana. Kiedy faza druga się zacznie, znany jest już docelowy rozmiar łańcucha. Dopiero powstanie `result.json` potwierdza weryfikację CM i GP. `complete.json` w katalogu całej serii powstaje po dodatkowym audycie wszystkich pięciu wyników.
+Use `--ranked ranked12` to compare a smaller penalty with `fixed24`.
+In another terminal, list active jobs or inspect the entire series.
 
 ```sh
 python3 -B lab/progress.py
-python3 -B lab/progress.py duze-02
-python3 -B lab/report.py duze-02 > .cm-lab/logs/duze-02.csv
-python3 -B lab/report.py --by-size duze-02 > .cm-lab/logs/duze-02-rozmiary.csv
+python3 -B lab/progress.py large-02
 ```
 
-Opcja `--by-size` dzieli koszty według liczby cyfr bieżącego p na początku kroku. Przedziały obejmują po 1000 cyfr. Liczba prób i czas testów prawdopodobnej pierwszości (PRP) pochodzą z różnic kolejnych liczników zapisanych w `proof.cert1`. Koszt CPU znajdowania pierwiastków jest przypisany do tego samego kroku według numeru w `proof.cert2`, niezależnie od kolejności zakończenia zadań MPI. Raport sprawdza zgodność sum z wynikiem całego przebiegu. Wymaga pełnych prób od początku obu faz.
-
-### Przerwanie i odzyskiwanie
-
-Po zatrzymaniu procesu można odzyskać pojedynczą próbę. Oryginał zostaje na miejscu. Wartości parametrów, wejście i pliki wykonywalne muszą zgadzać się z `input.json`. Poniższe dwa polecenia dotyczą różnych sytuacji.
-
-1. Jeżeli istnieje `cm-complete.json`, ale brakuje `result.json`, ponów wyłącznie GP. Program kontroluje skróty dowodów, plików stanu i weryfikatora.
-2. Jeżeli CM nie zakończył pracy i są pełne rekordy w `proof.cert1`, uruchom `--resume` w nowej etykiecie. Skrypt odrzuca niekompletną końcówkę po ostatnim separatorze, sprawdza spójność łańcucha i indeksów drugiej fazy, a następnie kontroluje zachowanie odzyskanego prefiksu. Wynik wznowionej próby mierzy tylko ostatnie uruchomienie. Takiej próby nie wolno używać do porównań całkowitego czasu. Wznowienie pojedynczej próby nie kontynuuje samoczynnie kolejnych elementów serii.
+The final chain length becomes known when phase 1 ends. A trial's
+`result.json` records successful CM and GP checks. The series gets
+`complete.json` only after all five results pass the additional audit.
+Generate the reports after the series finishes.
 
 ```sh
-python3 -B lab/retry_gp.py .cm-lab/runs/duze-02/p5000-ranked24-1
-python3 -B lab/bench.py odzysk-01 --ranks 12 --verify-threads 11 --cases p5000 --profiles ranked24 --resume .cm-lab/runs/duze-02/p5000-ranked24-1
+python3 -B lab/report.py large-02 > .cm-lab/logs/large-02.csv
+python3 -B lab/report.py --by-size large-02 > .cm-lab/logs/large-02-size.csv
 ```
 
-Dodatkowe testy można uruchomić przez `python3 -B lab/test_checkpoints.py` oraz `python3 -B lab/test_resume_mpi.py`. Drugi test uruchamia cztery procesy MPI lokalnie i symuluje przerwanie zapisu obu faz w katalogach tymczasowych.
+`--by-size` groups steps in 1,000-digit bands by the size of `p` before
+each reduction. Differences between successive `proof.cert1` counters
+give the number of PRP tests and their duration. The report attributes
+root-finding CPU time from `proof.cert2` by step index, regardless of MPI
+completion order. It checks the sums against the full run totals. Both
+phases must have run from the start.
 
-### Cykle w pierwszej fazie
+## Recovery
 
-MPI dopuszcza czasem przejście do liczby tej samej długości lub o jeden bit dłuższej. Przy wyborze dyskryminantu CM odrzuca każde q równe bieżącej liczbie albo którejkolwiek wcześniejszej liczbie w łańcuchu. Porównuje dokładne wartości przed sortowaniem i testami PRP. Dla q mniejszego od dotychczasowego minimum wystarcza jedno porównanie. Jeśli w partii nie ma odpowiedniego kandydata, CM rozszerza poszukiwania. Ochrona działa niezależnie od ustawień MPI i kary za koszt pierwiastków.
+Recover one trial at a time after the original process has stopped.
+Keep the original files. The inputs, settings and binaries must match
+`input.json`. Choose the procedure that fits the interrupted run.
 
-Przy wznowieniu CM sprawdza ciągłość i powtórzenia także dla ostatniego q zapisanego w `proof.cert1`. W trybie `-2` robi to przed otwarciem plików wynikowych. Komunikat `Phase 1 cycle at link 69: q first seen at index 68, last acyclic prefix length 69` oznacza, że indeksy liczone są od zera i pierwsze 69 rekordów nie zawiera cyklu. Program kończy pracę z błędem i zachowuje pliki. Do odzyskania takiej próby służy kopia samych kompletnych rekordów pierwszej fazy sprzed powtórzenia w nowym katalogu. Nie należy przenosić starego `proof.cert2`, ponieważ po zmianie ścieżki numery zadań mogą oznaczać inne krzywe. Skrypt `bench.py --resume` nadal wymaga tej samej kompilacji i odrzuca uszkodzone ścieżki.
-
-Krótki test `python3 -B lab/test_cycle_mpi.py` sprawdza samopętlę oraz powrót z większej liczby do mniejszej dla D = −3. Uruchamia cztery procesy na tym samym komputerze, sprawdza dowody w CM i GP oraz porównuje pola Primo. Testuje też odrzucenie zapętlonego pliku bez zmian na dysku.
-
-Przypadek `p5432` to (10^5441 + 619) / 5394101173. W pierwotnej próbie po 68 ogniwach MPI wybierało na przemian dwie liczby 4607-cyfrowe dla D = −667. Pełny test dla tej liczby można powtórzyć w pustym katalogu serii. Polecenia nie wysyłają certyfikatu do FactorDB.
+**CM finished, but GP did not.** If `cm-complete.json` exists and
+`result.json` is missing, repeat only the GP check. The script checks
+the hashes of the proof, export, checkpoints and verifier first.
 
 ```sh
-caffeinate -s python3 -B lab/bench.py cykl-01 --cases p5432 --profiles fixed24 --ranks 8 --verify-threads 7
-python3 -B lab/report.py cykl-01
+python3 -B lab/retry_gp.py .cm-lab/runs/large-02/p5000-ranked24-1
 ```
 
-W [teście z 14 grudnia 2026](cycle-5432.csv) pierwsze 69 wierszy matematycznych (p, D, rząd, q) było identycznych z pierwotną próbą. Przy 70. przejściu nowa wersja pominęła powrót do indeksu 68 i wybrała D = −1 986 580. Długość spadła z 15 301 do 15 278 bitów. Ten sam wynik dało wznowienie z kopii pierwszych 69 wierszy. Pełny stary plik zawierający cykl został odrzucony bez zmian.
+**CM stopped with complete records in `proof.cert1`.** Use `--resume`
+with a new label. The runner copies complete records, excludes any partial
+tail after the last separator, validates the chain and phase 2 indices
+and checks that the recovered prefix stays intact.
 
-Nowy przebieg od zera zakończył się bez interwencji po 444 ogniwach. CM wraz z kontrolą potrzebował 4697,49 s, a osobny proces GP kolejnych 120,83 s. Łącznie to 1 godz. 20 min 18 s. Sprawdzono także powiązanie plików obu faz i eksport Primo. Jest to test poprawności. Wcześniejszy publiczny dowód liczy 445 ogniw, ponieważ do ominięcia cyklu wykorzystano wtedy krok wersji szeregowej. Oba dowody dotyczą tej samej liczby.
+```sh
+python3 -B lab/bench.py recovery-01 --ranks 12 --verify-threads 11 \
+    --cases p5000 --profiles ranked24 --resume .cm-lab/runs/large-02/p5000-ranked24-1
+```
+
+The timing covers only the resumed invocation. Exclude it from full-run
+comparisons. Resuming one trial leaves later trials in the series unstarted.
+[test_resume_mpi.py](test_resume_mpi.py) simulates torn records in both
+phases using temporary directories.
+
+## Cycles in phase 1
+
+MPI sometimes permits a step with the same bit length or an increase of
+one bit. Before sorting candidates or running PRP tests, CM skips any `q`
+equal to the current or a previous number in the chain. For a `q` below
+the smallest value so far, a single comparison suffices. CM expands its
+search if a batch has no suitable candidate. The check applies regardless
+of MPI settings or root penalties.
+
+On resume, CM checks continuity and repetition through the last `q` in
+`proof.cert1`. With `-2` it does this before opening output files. For
+example, the following diagnostic uses zero-based indices.
+
+```text
+Phase 1 cycle at link 69: q first seen at index 68, last acyclic prefix length 69
+```
+
+CM stops with an error and leaves the files intact. For manual recovery,
+copy only the first 69 complete phase 1 records in this example into a
+fresh directory. Leave the old `proof.cert2` behind because its job numbers
+may refer to different curves after the path changes. The standard
+`bench.py --resume` procedure rejects cyclic paths and requires a matching
+build.
+
+[test_cycle_mpi.py](test_cycle_mpi.py) checks a self-loop and a return
+from a larger number to a smaller one for `D = −3`. It checks the proofs
+in CM and GP, compares Primo fields and confirms that rejection leaves
+a cyclic checkpoint unchanged.
+
+### A 5,432-digit regression case
+
+For `p5432 = (10^5441 + 619) / 5394101173`, the original MPI run alternated
+between two 4,607-digit numbers after 68 links with `D = −667`. To repeat
+the complete proof locally, use a fresh label. These commands do not upload
+a certificate.
+
+```sh
+caffeinate -s python3 -B lab/bench.py cycle-01 --cases p5432 --profiles fixed24 \
+    --ranks 8 --verify-threads 7
+python3 -B lab/report.py cycle-01
+```
+
+In the [14 December 2026 run](cycle-5432.csv), the first 69 mathematical
+rows `(p, D, order, q)` matched the original run. At the 70th transition,
+CM skipped the return to index 68 and chose `D = −1,986,580`. The bit
+length fell from 15,301 to 15,278. Resuming from a copy of the first
+69 rows produced the same transition. CM rejected the complete cyclic
+checkpoint without modifying it.
+
+The fresh run finished unattended in 444 links. CM including verification
+took 4,697.49 s and GP took another 120.83 s, for a total of 1 h 20 min 18 s.
+The audit checked the relationship between both phase files and the Primo
+export. This was a correctness test. An earlier public proof for the same
+integer has 445 links because it used a serial step to escape the cycle.
+
+## Earlier experiments
+
+- [First series](RESULTS.md) and its [65 measurements](results.csv)
+- [Eight-process MPI comparison](LARGE-MPI.md)
+- [Verification, candidate selection and CPU scaling](CPU.md)
+
+The [historical patch](cm-0.4.4-local.patch) covers `lib/` and `tests/`
+from the first series. Apply it only once to a separate copy of the
+unmodified CM 0.4.4 release tarball after extraction. This checkout already
+includes those changes. The benchmark scripts and data live under `lab/`.
+The original patch passed a clean build and `make check`. The archive
+from `make dist` included the new files.

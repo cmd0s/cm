@@ -1,80 +1,90 @@
-# Równoległa praca obu faz ECPP na jednym komputerze
+# Overlapping the two ECPP phases on one host
 
-[`overlap.py`](overlap.py) uruchamia wyszukiwanie łańcucha (`-1`) i pozwala budować
-krzywe dla już zapisanych ogniw (`-2`), gdy trwa jeszcze wyszukiwanie kolejnych.
-To osobny eksperyment. Zwykły przebieg `bench.py` zachowuje kolejność faz.
+[`overlap.py`](overlap.py) starts the chain search (phase 1, `-1`). As soon as
+enough links are available, it starts constructing curves for those links
+(phase 2, `-2`) while the search continues. This is a separate experiment.
+The standard [`bench.py`](bench.py) runner executes the phases in sequence.
 
-## Krótka próba
+## Quick test
 
-Po [lokalnej kompilacji](README.md) uruchom polecenia z katalogu repozytorium.
-Każda etykieta musi być nowa. Domyślna wersja to `.cm-lab/omc2`.
-Ustawienie `CM_BENCH_BUILD=candidate` wybiera wcześniejszą kompilację w `.cm-lab/candidate`.
+After [building CM locally](README.md), run these commands from the repository
+root. Choose a fresh label for every run. The default build is `.cm-lab/omc2`.
+Set `CM_BENCH_BUILD=candidate` to select an earlier build in `.cm-lab/candidate`.
 
 ```sh
 python3 -B lab/overlap_test.py
-python3 -B lab/overlap.py proba-521
+python3 -B lab/overlap.py trial-521
 ```
 
-Testy protokołu korzystają z danych syntetycznych. Drugie polecenie uruchamia CM
-dla 2^521 − 1, po jednym procesie na fazę, profil `fast20`, minimum 3 nowe
-ogniwa na partię i jeden wątek weryfikacji. Na tak małym wejściu faza 1 może
-się skończyć, zanim wystartuje pierwsza partia.
+The protocol tests use synthetic data. The second command runs CM on
+`2^521 − 1` with one process per phase, the `fast20` profile, a minimum of
+three new links per batch and one verification thread. For such a small
+input, phase 1 may finish before the first batch starts.
 
-## Porównanie przy tym samym podziale procesów
+## Comparing runs with the same process allocation
 
 ```sh
-CM_BENCH_BUILD=omc2 python3 -B lab/overlap.py kolejne-1279 --sequential \
+CM_BENCH_BUILD=omc2 python3 -B lab/overlap.py sequential-1279 --sequential \
     --case m1279 --down-ranks 3 --up-ranks 1 --batch 2
-CM_BENCH_BUILD=omc2 python3 -B lab/overlap.py razem-1279 \
+CM_BENCH_BUILD=omc2 python3 -B lab/overlap.py overlap-1279 \
     --case m1279 --down-ranks 3 --up-ranks 1 --batch 2
 ```
 
-Obie próby używają `fixed24` i tych samych trzech procesów MPI w fazie 1
-(koordynator i dwóch pracowników) oraz jednego procesu w fazie 2.
-`--sequential` czeka na zakończenie fazy 1 i uruchamia fazę 2 tylko raz.
-Wersja z nakładaniem faz uruchamia pojedynczą partię po zgromadzeniu
-co najmniej `--batch` nowych, kompletnych rekordów. Podczas pracy jednej
-partii następne ogniwa czekają. Po zamknięciu fazy 1 ostatnia partia
-obejmuje wszystkie brakujące ogniwa.
+Both runs use `fixed24` with three MPI processes in phase 1 (one coordinator
+and two workers) and a single process in phase 2. With `--sequential`, the
+runner waits for phase 1 to finish and runs phase 2 once. With overlap
+enabled, the runner starts a batch once it has at least `--batch` complete
+new records. Only one batch runs at a time. Links that arrive in the meantime
+wait for the next batch. After phase 1 finishes, the final batch covers all
+remaining links.
 
-MPI uruchamia się wyłącznie na `localhost`. Suma `--down-ranks` i `--up-ranks`
-może wynieść najwyżej 16, wliczając koordynatorów. `--verify-threads` określa
-liczbę wątków obu kontroli po zakończeniu obliczeń (1–16). `--timeout`
-obejmuje całą próbę wraz z audytem, domyślnie 1800 sekund, maksymalnie 7 dni.
+MPI runs only on `localhost`. The sum of `--down-ranks` and `--up-ranks` may
+be at most 16, including coordinators. Use `--verify-threads` to set the
+thread count for each of the two final checks (1–16). The `--timeout` limit
+covers the entire run, including the audit. It defaults to 1,800 seconds
+and can be as long as seven days.
 
-## Kontrola plików
+## Checkpoints and verification
 
-Każda próba tworzy `.cm-lab/overlap/ETYKIETA/`. Tylko proces fazy 1 zapisuje
-`down/proof.cert1`. Nadzorca odczytuje rekordy zakończone dwiema nowymi liniami.
-Niedopisany koniec może pominąć wyłącznie podczas pracy producenta. Po jego
-zakończeniu wymaga pełnego pliku, zgodności głębokości z logiem i końcowego q
-o najwyżej 64 bitach. Odrzuca zmieniony początek, niespójne przejścia i cykle.
+Every run creates `.cm-lab/overlap/<label>/`. Only phase 1 writes to
+`down/proof.cert1`. The runner reads records terminated by two newlines.
+It may ignore an incomplete trailing record only while phase 1 is active.
+After phase 1 exits, the runner requires a complete file, a chain length
+matching the log and a final `q` of at most 64 bits. It rejects changes to a
+previously read prefix, inconsistent transitions and cycles.
 
-Każde pośrednie `-2 -t` otrzymuje prywatną kopię ukończonej części fazy 1
-oraz dotychczasowe rekordy fazy 2. Opcja `-t` pomija powtarzanie wstępnego
-testu wejścia w tych tymczasowych obliczeniach. Przed przekazaniem kolejnej
-partii nadzorca sprawdza poprzednie bajty obu plików i powiązanie wszystkich
-zwróconych punktów z właściwymi ogniwami. Rekordy fazy 2 mogą być zapisane
-w dowolnej kolejności. Ich kolejnych wersji nadzorca nie łączy przez
-dopisywanie do aktywnego pliku. Przechowuje w pamięci ostatnią kompletną
-wersję i pozostawia dzienniki `part-*.log`. Nie wznawia przerwanej próby.
+Each intermediate `-2 -t` run receives its own copy of the complete phase 1
+records so far and the existing phase 2 records. The `-t` option skips the
+initial input test on these temporary runs. Before starting another batch,
+the runner verifies that the earlier bytes of both files are unchanged and
+that every returned point corresponds to the correct link. Phase 2 records
+may appear in any order. The runner keeps the latest complete snapshot in
+memory and writes `part-*.log` files. It never appends intermediate results
+to an active checkpoint. Interrupted runs cannot be resumed.
 
-Dopiero `final/` zawiera końcowy eksport. Sukces potwierdza `result.json`
-z `verified=true` po `-2 -c`, osobnym `primecertisvalid` w GP, sprawdzeniu
-łańcucha, punktów, pól Primo i skrótów plików. Obie kontrole pierwszości
-korzystają z PARI. Program Primo nie jest uruchamiany.
+The completed export lives in `final/`. Look for `"verified": true` in
+`result.json`. The runner writes this result only after CM succeeds with
+`-2 -c`, a separate GP process accepts the certificate with
+`primecertisvalid`, and the chain, points, Primo fields and file hashes
+pass the audit. Both primality checks use PARI. The runner does not invoke
+the Primo application.
 
-## Jak czytać wynik
+## Interpreting the results
 
-* Porównaj `chain_sha256`, konfigurację i skróty programów w obu plikach
-  `result.json`. Ten sam łańcuch ułatwia ocenę kosztu równoległej pracy.
-* `elapsed_s` mierzy czas od uruchomienia obliczeń do końca audytu.
-  `wall_s` obejmuje obliczenia do końca CM, `gp_s` mierzy osobną kontrolę GP.
-* `batches` podaje skumulowaną liczbę ogniw i czas każdej pośredniej partii.
-  `overlap_s` szacuje wspólny czas działania procesów obu faz, także podczas
-  rozruchu. Zysk oceniamy z różnicy czasów całkowitych. Rozruch kolejnych
-  procesów, ponowne czytanie zapisanych ogniw i obciążenie CPU mogą go zniwelować.
-* Do oceny wydajności powtórz serię w odwrotnej kolejności z nowymi etykietami.
-  Osobno porównaj ze zwykłym `bench.py` wykorzystującym wszystkie dostępne
-  procesy kolejno w obu fazach. Przy zmianie liczby procesów fazy 1 może
-  zmienić się również łańcuch.
+* Compare `chain_sha256`, the configuration and the executable hashes in both
+  `result.json` files. Identical chains make it easier to isolate the effect
+  of overlapping the phases.
+* `elapsed_s` runs from the start of computation through the end of the
+  audit. `wall_s` ends when CM finishes. `gp_s` measures the separate GP check.
+* `batches` lists the cumulative link count and the start and end times of
+  each intermediate batch. `overlap_s` estimates how long both phases ran
+  concurrently, including startup. Compare total elapsed times to measure
+  savings. Process startup, rereading earlier links and CPU contention may
+  offset any time saved.
+* Repeat the comparison in reverse order using fresh labels. Also compare
+  with a standard `bench.py` run that uses all available processes for each
+  phase in sequence. Changing the number of phase 1 processes can change
+  the chain itself.
+
+See the [recorded runs](omc2-overlap.csv) and the [comparison with all
+eight processes assigned to each phase in turn](OMC2.md#other-experiments).
