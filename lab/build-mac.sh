@@ -89,6 +89,18 @@ sed -i '' '/^   pari_mt_init ();/i\
 ' "$build/src-tree/lib/pari.c"
 test "$(grep -c 'sd_nbthreads ("1", d_SILENT);' "$build/src-tree/lib/pari.c")" -eq 1
 cd "$build"
+# On case-insensitive volumes Automake's dist rule finds install/ before
+# src-tree/INSTALL and copies local binaries and paths into the tarball.
+# Patch the disposable template so config.status keeps the fix on rebuilds.
+mkdir -p install
+pick_source='if test "$$file" = INSTALL; then d=$(srcdir);'
+if [[ -d INSTALL ]] && ! grep -Fq "$pick_source" src-tree/Makefile.in; then
+    sed -i '' '/if test -f \$\$file || test -d \$\$file; then d=\.;/ {
+        s/if test -f/'"$pick_source"' elif test -f/
+    }' src-tree/Makefile.in
+    grep -Fq "$pick_source" src-tree/Makefile.in ||
+        { echo "Cannot safely package INSTALL with this Automake version" >&2; exit 1; }
+fi
 if [[ ! -e Makefile ]] || ! grep -Fxq "VERSION = $version" Makefile ||
    ! grep -Fxq "CPPFLAGS = $CPPFLAGS" Makefile; then
     bash ./src-tree/configure --prefix="$build/install" --disable-shared --enable-mpi
