@@ -1,18 +1,55 @@
-# Building and benchmarking CM on Apple Silicon
+# Building and benchmarking CM on Linux and macOS
 
-Use this guide to compare the fork with CM 0.4.4 on a single Mac. For a
-first proof, start with the [quick start](../README.md#prove-a-prime-on-apple-silicon).
-All commands here run from the repository root. Inputs and profiles are
-defined in [bench.py](bench.py).
+Compare this fork with upstream CM 0.4.4 on one machine. Choose the
+[Linux setup](#linux) or the [Apple Silicon setup](#apple-silicon),
+then use the same Python commands to run proofs, check certificates and
+compare timings. Run all commands from the repository root.
+[bench.py](bench.py) defines the inputs and profiles.
 
 - [Builds and tests](#builds-and-tests) · [Running benchmarks](#running-benchmarks)
 - [Profiles](#profiles) · [Candidate ranking](#candidate-ranking) · [Verification](#verification)
 - [Long runs](#long-runs) · [Recovery](#recovery) · [Cycles in phase 1](#cycles-in-phase-1)
-- [Current results](OMC2.md) · [Single steps](STEP.md) · [Overlapping phases](OVERLAP.md) · [GMP and FLINT](arith/README.md) · [Metal](metal/README.md)
+- [Linux reproduction](LINUX.md) · [M4 Max results](OMC2.md) · [Earlier experiments](#earlier-experiments)
+- [Single steps](STEP.md) · [Overlapping phases](OVERLAP.md) · [GMP and FLINT](arith/README.md) · [Metal](metal/README.md)
 
 ## Builds and tests
 
-Install the Apple Command Line Tools, Homebrew and Python 3.9 or later.
+The benchmark scripts require Python 3.9 or later and PARI/GP (`gp`).
+For parallel runs, use Open MPI 4 or 5. The scripts look for `ecpp`,
+`ecpp-check` and `ecpp-mpi` in the following directories.
+
+| Executable directory | Source and purpose |
+| --- | --- |
+| `.cm-lab/omc2/install/bin/` | The fork, selected by default |
+| `.cm-lab/reference/install/bin/` | CM 0.4.4, needed for comparisons with upstream |
+| `.cm-lab/candidate/install/bin/` | An alternative build directory, also used for older runs |
+
+**Keep the binary for any proof you may need to resume.** Rebuilding in
+the same directory can change its hash. To select a preserved older build,
+set `CM_BENCH_BUILD=candidate`. The runner compares the executable's SHA-256
+with the value recorded at the start of the run.
+
+### Linux
+
+Follow the [Linux reproduction guide](LINUX.md) to install dependencies
+and put the fork's tools and data in the layout above. To compare the
+fork with upstream, run [build-reference-linux.sh](build-reference-linux.sh)
+once in a checkout with no existing `.cm-lab/reference/` directory.
+
+```sh
+lab/build-reference-linux.sh
+```
+
+The script verifies the SHA-256 hashes of CM 0.4.4 and MPFRCX 0.6.3,
+builds the reference version with GCC and Open MPI, runs `make check`
+and prints both ECPP executable hashes. To use local release archives,
+set `CM_UPSTREAM_ARCHIVE` and `CM_MPFRCX_ARCHIVE` to their paths. The
+Linux reference build defaults to two parallel jobs. Set `CM_BUILD_JOBS`
+to a positive integer to change it.
+
+### Apple Silicon
+
+Install the Apple Command Line Tools and Homebrew.
 The scripts look for Homebrew in `/opt/homebrew`. Set `BREW_PREFIX` if your
 installation uses another path. The default build uses eight jobs. Set
 `CM_BUILD_JOBS` to an integer from 1 through 8 to change it.
@@ -30,19 +67,7 @@ make -C .cm-lab/omc2 -j4 check
 0.6.3 archives from the upstream project and verifies their SHA-256 hashes.
 It installs MPFRCX in `.cm-lab/prefix` and keeps an existing upstream
 snapshot in `.cm-lab/upstream` intact. [build-mac.sh](build-mac.sh) works
-on copies under `.cm-lab/` and limits PARI to one thread per process
-during computation in both builds.
-
-| Directory under `.cm-lab/` | Source and purpose |
-| --- | --- |
-| `reference/` | CM 0.4.4 from the release archive, for upstream comparisons |
-| `omc2/` | The current checkout, used by default |
-| `candidate/` | An alternative build directory, also used for older runs |
-
-**Keep the binary for any proof you may need to resume.** Rebuilding in
-the same directory can change its hash. To select a preserved older build,
-set `CM_BENCH_BUILD=candidate`. The runner compares the executable's SHA-256
-with the value recorded at the start of the run.
+on copies under `.cm-lab/`.
 
 For a fresh checkout, the build script reuses the release's generated
 Autotools files after checking compatibility. Changes beyond the supported
@@ -51,9 +76,24 @@ Changes to the manual require Texinfo. See [INSTALL](../INSTALL) for the
 standard build. For the optional `inv*` profiles, follow the
 [FLINT build instructions](arith/README.md#enable-the-experimental-routine-in-cm).
 
+### Build settings for comparisons
+
+The [release build](../release/build.sh) and the Mac benchmark build
+compile the fork with `-DCM_SINGLE_THREAD`. This limits PARI to one thread
+per process during computation. The reference scripts apply the same limit
+directly to `lib/pari.c` in a working copy of CM 0.4.4, which predates
+the flag. The runner checks the thread count in the CM log. The fork can
+still use more threads during [verification](#verification).
+
+Both builds of the fork also set `-DCM_RELOCATABLE`. Keep `bin/` and
+`share/cm/` together when moving an installation. If the modular
+polynomial tables live elsewhere, set `CM_MODPOLDIR` to the directory
+containing `af/`, `df/` and `mf/`. See the [installation guide](../release/README.md).
+
 ### Regression tests
 
-Run the serial and file handling tests first.
+Run the same tests on Linux and macOS using the `omc2` build. The first
+group needs a C compiler (`cc`) and runs without starting an MPI job.
 
 ```sh
 python3 -B lab/test-local.py
@@ -61,11 +101,13 @@ python3 -B lab/test_checkpoints.py
 python3 -B lab/overlap_test.py
 ```
 
-The following tests each start four local MPI processes. Open MPI needs
-permission to open local sockets. The launchers use `localhost` and shared
-memory for data transfer. The scripts use Homebrew's `opt/prrte/bin`
-directly, so a conflict with another package's `pterm.1` manual page does
-not require overwriting that file.
+Each of the following tests starts four local MPI processes. Open MPI needs
+permission to open local sockets. The [launcher](bench.py) checks
+`mpirun --version` and uses `localhost` with shared memory for data
+transfer (`self,vader` on Open MPI 4 and `self,sm` on Open MPI 5).
+On Linux the scripts use the current `PATH` by default. On macOS or with
+an explicit `BREW_PREFIX`, they prepend Homebrew's Open MPI, PRRTE and
+general binary directories.
 
 ```sh
 python3 -B lab/test_cycle_mpi.py
@@ -77,24 +119,25 @@ The tests cover incomplete MPI batches, out-of-order results, point
 construction for discriminants −7, −3 and −4, resuming across changes in
 the bound, invalid settings, altered proofs and mismatched inputs. They
 also check for incomplete or mixed benchmark pairs. The
-[sieve test](test_sieve.c) includes separate build instructions.
+[sieve test](test_sieve.c) includes separate macOS build instructions.
 
 ### Check the source archive
 
-The Mac build uses `install/` for local executables and libraries.
+Use this check with the build tree created by `lab/build-mac.sh`.
 On case-insensitive filesystems the build script makes Automake copy
 the `INSTALL` instructions from the source tree when packaging. Run
 this check after installation to confirm that the file in the archive
-matches the tracked instructions.
+matches the tracked instructions. This prevents a local `install/`
+directory from taking the place of the `INSTALL` file.
 
 ```sh
 make -C .cm-lab/omc2 dist
 tar -xOf .cm-lab/omc2/cm-0.4.4-omc2.tar.gz cm-0.4.4-omc2/INSTALL | cmp - INSTALL
 ```
 
-An archive from this directory contains the benchmark's one-thread PARI
-setting in `lib/pari.c`. For an unmodified copy of the fork's sources,
-use the Git checkout.
+The fork's source archive retains the conditional `CM_SINGLE_THREAD`
+setting. When configuring a fresh build from that archive, include
+`-DCM_SINGLE_THREAD` in `CPPFLAGS` to reproduce the benchmark thread limit.
 
 ## Running benchmarks
 
@@ -103,6 +146,11 @@ and reverses profile order on alternate repetitions. Each job gets a
 directory under `.cm-lab/runs/<label>/<case>-<profile>-<repetition>/`.
 The ignored `.cm-lab/` directory holds local inputs, logs, proofs and hashes.
 The CSV files in `lab/` record selected completed experiments.
+Create the output directory before redirecting reports.
+
+```sh
+mkdir -p .cm-lab/logs
+```
 
 ### Serial comparison
 
@@ -130,8 +178,9 @@ coordinator. Run each comparison in isolation to keep the CPU load stable.
 python3 -B lab/bench.py queues-01 --ranks 8 --cases p1001 --profiles fixed24 dynamic24
 ```
 
-To compare the fork with upstream, keep the process count the same for
-both builds. [paired.py](paired.py) requires a complete matched series.
+To compare the fork with upstream, use the same process count on the same
+machine and leave `--verify-threads` at its default of 1.
+[paired.py](paired.py) requires a complete matched series.
 It reports the ratio of medians, the fastest baseline time divided by the
 slowest candidate time and a speedup for each pair. Add `--include-gp` to
 count the extra GP verification time for each job before computing ratios.
@@ -145,6 +194,10 @@ python3 -B lab/paired.py .cm-lab/logs/large-01.csv --ranks 8 \
 ```
 
 ### Direct command-line use
+
+Use trusted inputs. CM evaluates `-n` expressions and reads proof files
+through PARI/GP. Case names such as `m1279` belong to the Python runner.
+For the same input on the command line, use `-n '2^1279-1'`.
 
 Use a new output path for each number. CM looks for earlier checkpoints
 with the same basename. The following example includes CM's `-c` check.
@@ -256,12 +309,12 @@ It audits each proof, Primo export and checkpoint pair. Both verification
 steps use one fewer thread than the number of MPI processes.
 
 Allow up to seven days per CM invocation and 24 hours per GP check. The
-runner limits Python decimal conversions to 12,000 digits. Keep a laptop
-open and connected to power. On AC power, `caffeinate -s` prevents system
-sleep while the command runs.
+runner limits Python decimal conversions to 12,000 digits. Keep the host
+awake for the duration of the series. On macOS with AC power, prefix the
+command with `caffeinate -s` to prevent system sleep.
 
 ```sh
-caffeinate -s python3 -B lab/large.py large-02 --ranks 12 --ranked ranked24
+python3 -B lab/large.py large-02 --ranks 12 --ranked ranked24
 ```
 
 Use `--ranked ranked12` to compare a smaller penalty with `fixed24`.
@@ -355,12 +408,12 @@ the complete proof locally, use a fresh label. These commands do not upload
 a certificate.
 
 ```sh
-caffeinate -s python3 -B lab/bench.py cycle-01 --cases p5432 --profiles fixed24 \
+python3 -B lab/bench.py cycle-01 --cases p5432 --profiles fixed24 \
     --ranks 8 --verify-threads 7
 python3 -B lab/report.py cycle-01
 ```
 
-In the [14 December 2026 run](cycle-5432.csv), the first 69 mathematical
+In the [14 December 2026 macOS run](cycle-5432.csv), the first 69 mathematical
 rows `(p, D, order, q)` matched the original run. At the 70th transition,
 CM skipped the return to index 68 and chose `D = −1,986,580`. The bit
 length fell from 15,301 to 15,278. Resuming from a copy of the first
@@ -374,6 +427,9 @@ export. This was a correctness test. An earlier public proof for the same
 integer has 445 links because it used a serial step to escape the cycle.
 
 ## Earlier experiments
+
+These reports describe earlier builds on an Apple M4 Max. Each report
+records the inputs, configuration and limitations of that comparison.
 
 - [First series](RESULTS.md) and its [65 measurements](results.csv)
 - [Eight-process MPI comparison](LARGE-MPI.md)

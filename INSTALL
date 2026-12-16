@@ -1,5 +1,9 @@
-Building CM from a Git checkout
-==============================
+Building CM from source
+=======================
+
+For the command-line packages, see release/BUILDING.md in the Git
+checkout. The following procedure builds the C library and applications
+with a standard GNU installation layout.
 
 Use a C99 compiler, make, zlib, GMP, MPFR, MPC, MPFRCX (0.6.3 or later)
 and PARI/GP built with GMP. Install the development headers as well as
@@ -8,10 +12,9 @@ an MPI implementation with a C compiler wrapper and add --enable-mpi to
 the configure command.
 
 A Git checkout needs Autoconf 2.69 or later, Automake, Libtool and
-Texinfo (makeinfo).
-Run the following command at the repository root to generate configure
-and the Makefile templates. Skip it for a distribution archive that
-already includes configure.
+Texinfo (makeinfo). Run the following command at the repository root to
+generate configure and the Makefile templates. Skip it for a distribution
+archive that already includes configure.
 
     autoreconf -fi
 
@@ -25,8 +28,25 @@ Configure, build, test and install into a user-owned directory.
 Run ./configure --help for library search paths and other options. For
 example, use --with-mpfrcx=DIR if MPFRCX is installed under DIR.
 
-The Git checkout also includes a separate Apple Silicon build and test
-guide in lab/README.md. That procedure uses its own build directories and
-the generated files from a checksum-verified CM release archive.
+Finding modular polynomials
+===========================
 
-For more details, see doc/cm.texi or https://www.multiprecision.org/cm/ .
+On Linux and macOS, the programs look for ../share/cm relative to the
+actual executable, even when invoked through a symbolic link. Standard
+builds fall back to the data directory selected by configure. For a
+movable layout on these systems, set CPPFLAGS=-DCM_RELOCATABLE when
+running configure to omit the compiled-in fallback. The release script
+also builds static CM libraries and checks the tools for local paths.
+
+Set CM_MODPOLDIR to override all other locations, for instance when
+running an uninstalled tool directly from the build tree.
+
+    export CM_MODPOLDIR="$PWD/data"
+
+The directory must contain the af, df and mf tables. For a multi-host
+MPI run the same absolute path must be readable by each worker.
+With -v, cm and full ECPP runs print the resolved path.
+
+For the comparison builds, tests and measurements, see lab/README.md
+in the Git checkout. For more details on the software, see doc/cm.texi
+or https://www.multiprecision.org/cm/ .

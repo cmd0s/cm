@@ -1,5 +1,14 @@
 OneMoreCurve changes to Andreas Enge's CM 0.4.4
 
+2026-12-16  CM 0.4.4-omc2 packaging and validation
+
+  * Resolve modular polynomials relative to the installed programs on
+    Linux and macOS. Support CM_MODPOLDIR and long directory names.
+  * Build and test CLI archives for Ubuntu x86_64, Ubuntu arm64 and
+    macOS arm64. Add a workflow for preparing draft releases.
+  * Support Open MPI 4 and 5 in the benchmark tools and add Linux
+    comparisons with CM 0.4.4.
+
 2026-12-14  CM 0.4.4-omc2
 
   * Skip repeated numbers during the ECPP search and reject cyclic or

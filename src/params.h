@@ -32,6 +32,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 extern "C" {
 #endif
 
+/* The caller owns the resolved directory. NULL indicates a lookup error. */
+extern char *cm_cli_modpoldir (bool verbose);
 extern void evaluate_parameters (int argc, char* argv [], int_cl_t *d,
    char *invariant, bool *verbose);
 extern void evaluate_parameters_ecpp (int argc, char* argv [],

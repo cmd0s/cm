@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import time
 
-from bench import (BUILD, CASES, LAB, PROFILES, check_features, digest, local_env,
+from bench import (BUILD, CASES, LAB, PROFILES, check_features, digest, local_env, mpi_launcher,
                    save_metadata, stop_run, timing, validate)
 from checkpoints import _validate
 from report import check_phase2, check_primo
@@ -61,10 +61,7 @@ def collect(folder, first, second, n):
 
 @contextmanager
 def launch(folder, log, binary, ranks, env, n, *options):
-    cmd = [str(binary), "-v", "-n", str(n), "-f", "proof", *options]
-    if ranks > 1:
-        cmd = ["mpirun", "--host", f"localhost:{ranks}", "--bind-to", "none",
-               "--mca", "pml", "ob1", "--mca", "btl", "self,sm", "-np", str(ranks), *cmd]
+    cmd = [*mpi_launcher(ranks, env), str(binary), "-v", "-n", str(n), "-f", "proof", *options]
     with log.open("xb") as stream:
         proc = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL,
                                 stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)

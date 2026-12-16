@@ -1,0 +1,136 @@
+name: CM packages
+
+on:
+  push:
+    branches: [main, 'release/**']
+    tags: ['0.4.4-omc*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: Create an unpublished draft release from main
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build and test ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: ubuntu-24.04-x86_64
+          - runner: ubuntu-24.04-arm
+            target: ubuntu-24.04-arm64
+          - runner: macos-15
+            target: macos-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Ubuntu build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential autoconf automake \
+            libtool texinfo curl zlib1g-dev libgmp-dev libmpfr-dev libmpc-dev libpari-dev \
+            pari-gp libflint-dev libopenmpi-dev openmpi-bin python3 ca-certificates
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install gmp mpfr libmpc pari flint open-mpi prrte
+          echo 'CM_AUTOTOOLS=release' >> "$GITHUB_ENV"
+      - name: Build and test the distribution archive
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          release/build.sh
+          release/test.sh dist/cm-*-"$TARGET".tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  bundle:
+    name: Collect binaries, source and checksums
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.collect.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: dist
+      - name: Verify the set of archives against the source version
+        id: collect
+        shell: bash
+        run: |
+          version=$(awk '/^#define CM_VERSION_STRING / {gsub(/"/,"",$3); print $3}' lib/cm.h)
+          [[ $version =~ ^0\.4\.4-omc[0-9]+$ ]]
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "$version" ]]; then
+            echo "Tag does not match $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          git archive --prefix="cm-$version/" --format=tar.gz "$GITHUB_SHA" > "dist/cm-$version-source.tar.gz"
+          cd dist
+          for target in ubuntu-24.04-x86_64 ubuntu-24.04-arm64 macos-arm64 source; do
+            tar -tzf "cm-$version-$target.tar.gz" >/dev/null
+          done
+          archives=(*.tar.gz)
+          [[ ${#archives[@]} == 4 ]]
+          sha256sum "${archives[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cm-${{ steps.collect.outputs.version }}
+          path: dist/
+          if-no-files-found: error
+
+  draft:
+    name: Create a draft release
+    needs: bundle
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft)
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cm-${{ needs.bundle.outputs.version }}
+          path: dist
+      - name: Stage archives for manual review
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.bundle.outputs.version }}
+        run: |
+          sha256sum --check SHA256SUMS
+          if [[ $GITHUB_REF_TYPE != tag ]]; then
+            refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$VERSION" --jq '.[].ref')
+            if grep -Fxq "refs/tags/$VERSION" <<< "$refs"; then
+              echo "Tag $VERSION already exists. Use the workflow run for that tag." >&2
+              exit 1
+            fi
+          fi
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --title "CM $VERSION" \
+            --notes "Experimental ECPP and MPI changes to Andreas Enge's CM. Download the archive for your system and keep bin/ and share/cm/ together. See the [installation guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/release/README.md) for runtime libraries and a worked example." \
+            ./*.tar.gz SHA256SUMS

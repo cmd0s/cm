@@ -13,64 +13,74 @@ The experimental FLINT exponentiation routine requires a separate build
 option. See the [change log](ChangeLog) and
 [omc2 implementation notes](lab/OMC2.md#changes-in-this-revision).
 
-## Prove a prime on Apple Silicon
+## Get the tools
 
-Install the Apple Command Line Tools, Homebrew and Python 3.9 or later.
-Run these commands from the repository root. The scripts fetch CM 0.4.4
-and MPFRCX 0.6.3, check their SHA-256 hashes and build under `.cm-lab/`.
+Choose a binary archive for your system or build from source. All CLI
+archives include the same five programs, the modular polynomial tables
+and the licenses. They use shared libraries supplied by the operating
+system or package manager.
+
+| System | Archive |
+| --- | --- |
+| Ubuntu 24.04, x86-64 | `cm-0.4.4-omc2-ubuntu-24.04-x86_64.tar.gz` |
+| Ubuntu 24.04, ARM64 | `cm-0.4.4-omc2-ubuntu-24.04-arm64.tar.gz` |
+| macOS, ARM64 | `cm-0.4.4-omc2-macos-arm64.tar.gz` |
+
+- **Binary packages** · For published builds, download your archive and
+  `SHA256SUMS` from GitHub Releases. For a development build, use the
+  combined artifact from a successful **CM packages** run. The
+  [installation guide](release/README.md) lists the runtime libraries
+  and explains how to set `PATH`.
+- **Build a package** · Follow the [build instructions](release/BUILDING.md)
+  to generate and test the archive locally with `release/build.sh` and
+  `release/test.sh`. The [CI workflow](.github/workflows/packages.yml)
+  runs the same tests on each target.
+- **C library or other platforms** · See [INSTALL](INSTALL) for the
+  standard Autotools build and optional MPI support.
+
+Keep `bin/` and `share/cm/` together. On Linux and macOS the programs
+resolve the data directory relative to the executable. If you store the
+tables elsewhere, set `CM_MODPOLDIR` to the directory containing `af/`,
+`df/` and `mf/`.
+
+## Prove a prime
+
+With the tools on your `PATH`, generate a certificate for the 157-digit
+Mersenne prime **2⁵²¹ − 1**. The first command creates a fresh directory
+so CM cannot pick up a checkpoint from an earlier proof.
 
 ```sh
-brew install gmp mpfr libmpc pari flint open-mpi prrte
-lab/prepare-mac.sh
-lab/build-mac.sh omc2
-make -C .cm-lab/omc2 -j4 check
+work=$(mktemp -d)
+ecpp -v -n '2^521-1' -c -f "$work/proof"
+ecpp-check -f "$work/proof"
 ```
 
-Generate a certificate for the 157-digit Mersenne prime **2⁵²¹ − 1**.
-This example runs on one process and checks the proof with CM and then
-with PARI/GP in a separate process.
-
-```sh
-python3 -B lab/bench.py quickstart --cases m521 --profiles control
-python3 -B lab/report.py quickstart > .cm-lab/logs/quickstart.csv
-.cm-lab/omc2/install/bin/ecpp-check -f .cm-lab/runs/quickstart/m521-control-1/proof
-```
-
-The last command exits with status 0 only for a complete, valid proof.
-Its final line should read
+The `-c` flag checks the proof during generation. The second program reads
+the saved certificate, exits with status 0 on success and prints
 
 ```text
 The file contains a valid ECPP certificate in the CM format.
 ```
 
-The run directory contains the PARI/GP certificate (`proof`), its Primo
-export (`proof.primo`), two checkpoints and the verification record
-(`result.json`). Use a fresh label in place of `quickstart` on each run.
+The directory also holds a Primo export (`proof.primo`) and two
+checkpoints. See the [MPI example](release/README.md#unpack-and-run)
+for a parallel proof and the [benchmark guide](lab/README.md) for
+independent PARI/GP checks, regression tests and checkpoint recovery.
 
 **Use trusted inputs.** CM evaluates `-n` expressions and reads certificate
 files [through PARI/GP](lib/pari.c). Treat both as GP code.
 
-For a standard source build on other systems, see [INSTALL](INSTALL).
-For MPI, the upstream comparison build, regression tests and checkpoint
-recovery, follow the [benchmark guide](lab/README.md).
-
 ## Results and reproducibility
 
-On an Apple M4 Max with 12 local MPI processes, the experimental
-`invDefer` profile reduced the sum of median times by **20.4%** compared
-with `fixed24` (35.55 s to 28.30 s). Both profiles used the same omc2
-build. Each median covers two runs including both certificate checks.
-See the [measurements and limitations](lab/OMC2.md#complete-proofs)
-and the raw data for [three inputs of 969–1,001 digits](lab/omc2-abba.csv)
-and [one input of 1,301 digits](lab/omc2-1301.csv).
+In the [Linux x86-64 comparison](lab/LINUX.md) with CM 0.4.4, the
+default serial build took **19.8% less time** for a 664-digit prime and
+**14.3% more time** for a 969-digit prime. Both programs produced the
+same proof for each input. These medians cover two runs per configuration
+on a shared machine and include a separate PARI/GP check.
 
-You can [recalculate the four-input total](lab/OMC2.md#recalculate-the-four-input-total)
-with Python alone. To see the individual pairs in the first CSV, run
-
-```sh
-python3 -B lab/paired.py lab/omc2-abba.csv --cases p1001 q1001 m3217 \
-    --baseline fixed24 --profile invDefer --ranks 12 --repeat 2 --include-gp
-```
+The [full report and raw data](lab/LINUX.md#measurements) also cover
+tuned serial and four-process MPI runs. The [earlier macOS experiments](lab/OMC2.md)
+include an optional FLINT routine that requires a separate build.
 
 | Question | Guide and data |
 | --- | --- |
@@ -84,8 +94,8 @@ python3 -B lab/paired.py lab/omc2-abba.csv --cases p1001 q1001 m3217 \
 
 `main` is based on [CM 0.4.4](https://gitlab.inria.fr/enge/cm/-/tree/0.4.4).
 The `master` branch preserves an upstream development snapshot at
-`b3f070c`. The release tags belong to upstream. See the
-[CM source repository](https://gitlab.inria.fr/enge/cm) and the
+`b3f070c`. Tags through `0.4.4` belong to upstream. Fork releases use a
+suffix such as `-omc2`. See the [CM source repository](https://gitlab.inria.fr/enge/cm) and the
 [upstream manual](doc/cm.texi) for the original library and applications.
 
 The `-omc2` suffix identifies the fork in the library, verbose command-line

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from bench import BUILD, CASES, LAB, local_env, timing, validate
+from bench import BUILD, CASES, LAB, local_env, mpi_launcher, timing, validate
 from report import check_phase2, check_primo
 
 
@@ -15,9 +15,7 @@ def invoke(folder, case, *flags, **options):
     env["CM_ECPP_MPI_B_BITS"] = "20"
     env.update(options)
     binary = LAB / BUILD / "install/bin/ecpp-mpi"
-    cmd = ["mpirun", "--host", "localhost:4", "--bind-to", "none",
-           "--mca", "pml", "ob1", "--mca", "btl", "self,sm", "-np", "4",
-           binary, "-n", str(CASES[case]), "-f", "proof", *flags]
+    cmd = [*mpi_launcher(4, env), binary, "-n", str(CASES[case]), "-f", "proof", *flags]
     return subprocess.run(cmd, cwd=folder, env=env, text=True, capture_output=True, timeout=90)
 
 

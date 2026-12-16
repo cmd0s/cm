@@ -35,8 +35,11 @@ int main (int argc, char* argv [])
    evaluate_parameters_ecpp (argc, argv, n, &print, &filename, &verbose,
       &debug, &trust, &check, &phases);
 
-   bool ok = cm_ecpp (n, CM_MODPOLDIR, filename, getenv ("CM_ECPP_TMPDIR"),
-      print, trust, check, phases, verbose, debug);
+   char *modpoldir = phases == 1 ? NULL : cm_cli_modpoldir (verbose);
+   bool ok = (phases == 1 || modpoldir) &&
+      cm_ecpp (n, modpoldir, filename, getenv ("CM_ECPP_TMPDIR"),
+         print, trust, check, phases, verbose, debug);
+   free (modpoldir);
 
    cm_pari_clear ();
    mpz_clear (n);

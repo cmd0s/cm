@@ -16,8 +16,11 @@ jobs=${CM_BUILD_JOBS:-8}
 case "$jobs" in [1-8]) ;; *) echo "CM_BUILD_JOBS must be 1..8" >&2; exit 2 ;; esac
 brew_prefix=${BREW_PREFIX:-/opt/homebrew}
 export PATH="$brew_prefix/opt/open-mpi/bin:$brew_prefix/opt/prrte/bin:$brew_prefix/bin:$PATH"
-export CFLAGS="-O3 -mcpu=native"
+export CFLAGS="-O3 -mcpu=native -ffile-prefix-map=$root=."
 export CPPFLAGS="-I$prefix/include -I$brew_prefix/include"
+if [[ $kind != reference ]]; then
+    export CPPFLAGS="$CPPFLAGS -DCM_RELOCATABLE -DCM_SINGLE_THREAD"
+fi
 export LDFLAGS="-L$prefix/lib -L$brew_prefix/lib"
 export CC=clang
 export MPICC="$brew_prefix/opt/open-mpi/bin/mpicc"
@@ -84,9 +87,12 @@ if [[ ! -f $src/configure ]] || ! grep -Fxq "PACKAGE_VERSION='$version'" "$src/c
 else
     cp -Rp "$src"/{Makefile.in,aclocal.m4,config,config.h.in,configure} "$build/src-tree/"
 fi
-sed -i '' '/^   pari_mt_init ();/i\
+if [[ $kind == reference ]]; then
+    # Upstream lacks CM_SINGLE_THREAD. Match the benchmark thread limit.
+    sed -i '' '/^   pari_mt_init ();/i\
    sd_nbthreads ("1", d_SILENT);
 ' "$build/src-tree/lib/pari.c"
+fi
 test "$(grep -c 'sd_nbthreads ("1", d_SILENT);' "$build/src-tree/lib/pari.c")" -eq 1
 cd "$build"
 # On case-insensitive volumes Automake's dist rule finds install/ before
@@ -102,6 +108,7 @@ if [[ -d INSTALL ]] && ! grep -Fq "$pick_source" src-tree/Makefile.in; then
         { echo "Cannot safely package INSTALL with this Automake version" >&2; exit 1; }
 fi
 if [[ ! -e Makefile ]] || ! grep -Fxq "VERSION = $version" Makefile ||
+   ! grep -Fxq "CFLAGS = $CFLAGS" Makefile ||
    ! grep -Fxq "CPPFLAGS = $CPPFLAGS" Makefile; then
     bash ./src-tree/configure --prefix="$build/install" --disable-shared --enable-mpi
     touch src-tree/lib/flint.c

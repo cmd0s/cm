@@ -43,6 +43,17 @@ int main (int argc, char* argv [])
    if (!cm_param_init (param, d, invariant,
       -1, CM_SUBFIELD_OPTIMAL, verbose))
       exit (1);
+   char *modpoldir = NULL;
+   /* Only these conversions in jmodp.c read modular polynomials. */
+   if (param->invariant == CM_INVARIANT_DOUBLEETA ||
+       param->invariant == CM_INVARIANT_MULTIETA ||
+       param->invariant == CM_INVARIANT_ATKIN) {
+      modpoldir = cm_cli_modpoldir (verbose);
+      if (!modpoldir) {
+         cm_pari_clear ();
+         return 1;
+      }
+   }
    cm_class_init (c, param, verbose);
    mpz_init (a);
    mpz_init (b);
@@ -59,10 +70,9 @@ int main (int argc, char* argv [])
       true /* tower */,
       verbose);
    cm_curve_crypto_param (p, n, l, co, d, 256, verbose);
-   cm_curve_and_point (a, b, x, y, param, c, p, l, co, CM_MODPOLDIR,
+   cm_curve_and_point (a, b, x, y, param, c, p, l, co, modpoldir,
       true, verbose);
-      /* CM_MODPOLDIR is a preprocessor variable defined by the -D
-         parameter of gcc */
+   free (modpoldir);
 
    cm_class_clear (c);
    cm_pari_clear ();

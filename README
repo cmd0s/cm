@@ -3,8 +3,8 @@ CM 0.4.4-omc2
 
 This experimental fork of Andreas Enge's CM includes ECPP performance
 and MPI changes by OneMoreCurve. See INSTALL for a standard build.
-In a Git checkout, README.md includes a worked proof and links to the
-benchmark guide, tests and results.
+In a Git checkout, see README.md for a worked proof, release/README.md
+for CLI packages and lab/README.md for benchmarks and tests.
 
 The CM software implements the construction of ring class fields of
 imaginary quadratic number fields and of elliptic curves with complex

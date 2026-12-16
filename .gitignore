@@ -45,6 +45,7 @@ stamp-h1
 
 # Local CM builds, distribution archives and benchmark outputs
 /.cm-lab/
+/dist/
 /cm-*.tar.gz
 __pycache__/
 *.py[cod]

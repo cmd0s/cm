@@ -40,8 +40,11 @@ int main (int argc, char* argv [])
       mpz_init (n);
       evaluate_parameters_ecpp (argc, argv, n, &print, &filename,
          &verbose, &debug, &trust, &check, &phases);
-      ok = cm_ecpp (n, CM_MODPOLDIR, filename, getenv ("CM_ECPP_TMPDIR"),
-         print, trust, check, phases, verbose, debug);
+      char *modpoldir = phases == 1 ? NULL : cm_cli_modpoldir (verbose);
+      ok = (phases == 1 || modpoldir) &&
+         cm_ecpp (n, modpoldir, filename, getenv ("CM_ECPP_TMPDIR"),
+            print, trust, check, phases, verbose, debug);
+      free (modpoldir);
       mpz_clear (n);
    }
    cm_mpi_clear ();

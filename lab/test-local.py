@@ -1,13 +1,16 @@
 """Small integration tests with no MPI launcher or network access."""
 import csv
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from bench import BUILD, CASES, LAB, PROFILES, ROOT, finish_gp, local_env, validate, run as full_run
+from bench import (BUILD, CASES, LAB, PROFILES, ROOT, finish_gp, local_env, mpi_launcher,
+                   validate, run as full_run)
 from large import choose_profile
 from paired import compare
 from report import check_phase2, check_primo, size_bands
@@ -25,6 +28,28 @@ def run(folder, profile, *args, check=True):
 
 
 class Tests(unittest.TestCase):
+    def test_local_path(self):
+        with patch.dict(os.environ, {"PATH": "/usr/bin"}, clear=True):
+            with patch("sys.platform", "linux"):
+                self.assertEqual(local_env()["PATH"], "/usr/bin")
+            with patch("sys.platform", "darwin"):
+                self.assertTrue(local_env()["PATH"].startswith("/opt/homebrew/opt/open-mpi/bin:"))
+
+    def test_local_mpi_launcher(self):
+        with patch("bench.shutil.which") as which, patch("bench.subprocess.run") as probe:
+            self.assertEqual(mpi_launcher(1, CLEAN), [])
+            which.assert_not_called()
+            for version, btl in (("4.1.6", "self,vader"), ("5.0.11", "self,sm")):
+                which.return_value = f"/mpi-{version}/mpirun"
+                probe.return_value = subprocess.CompletedProcess([], 0, f"mpirun (Open MPI) {version}\n", "")
+                cmd = mpi_launcher(4, CLEAN)
+                self.assertEqual(cmd, [which.return_value, "--host", "localhost:4", "--bind-to", "none",
+                                       "--mca", "pml", "ob1", "--mca", "btl", btl, "-np", "4"])
+            which.return_value = "/other/mpirun"
+            probe.return_value = subprocess.CompletedProcess([], 0, "HYDRA build details: 4.1.0", "")
+            with self.assertRaisesRegex(RuntimeError, "Open MPI"):
+                mpi_launcher(4, CLEAN)
+
     def test_primo_attribution(self):
         with tempfile.TemporaryDirectory() as work:
             result = run(work, "control", "-c")
@@ -55,7 +80,6 @@ class Tests(unittest.TestCase):
             self.assertEqual(len(str(CASES[f"p{digits}"])), digits)
 
     def test_gp_retry_keeps_cm_timing(self):
-        from unittest.mock import patch
         with tempfile.TemporaryDirectory() as work:
             dest = Path(work) / "trial"
             with patch("bench.validate", side_effect=ValueError("GP interrupted")):

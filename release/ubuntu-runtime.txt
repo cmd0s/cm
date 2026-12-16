@@ -1,0 +1,9 @@
+libgmp10
+libmpfr6
+libmpc3
+zlib1g
+libpari-gmp-tls8t64
+libflint18t64
+libopenmpi3t64
+openmpi-bin
+pari-gp

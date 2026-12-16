@@ -200,6 +200,10 @@ void cm_pari_init ()
    if (sizeof (long int) * CHAR_BIT >= 64)
      sd_threadsizemax ("1G", d_SILENT);
    pari_add_module (functions_gp);
+#ifdef CM_SINGLE_THREAD
+   /* Keep one PARI thread per process unless verification requests more. */
+   sd_nbthreads ("1", d_SILENT);
+#endif
    pari_mt_init ();
 }
 

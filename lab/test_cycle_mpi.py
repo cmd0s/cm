@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from bench import BUILD, LAB, local_env, validate
+from bench import BUILD, LAB, local_env, mpi_launcher, validate
 from report import check_primo
 
 
@@ -22,12 +22,11 @@ def link(p, q):
 
 
 def invoke(folder, n, *options, mpi=True, **extra):
-    cmd = ["mpirun", "--host", "localhost:4", "--bind-to", "none",
-           "--mca", "pml", "ob1", "--mca", "btl", "self,sm", "-np", "4"] if mpi else []
+    env = dict(local_env(), CM_ECPP_MPI_B_BITS="20", **extra)
+    cmd = mpi_launcher(4 if mpi else 1, env)
     binary = LAB / BUILD / "install/bin" / ("ecpp-mpi" if mpi else "ecpp")
     return subprocess.run([*cmd, binary, "-n", str(n), "-f", "proof", *options],
-                          cwd=folder, env=dict(local_env(), CM_ECPP_MPI_B_BITS="20", **extra),
-                          capture_output=True, text=True, timeout=60)
+                          cwd=folder, env=env, capture_output=True, text=True, timeout=60)
 
 
 class CycleTests(unittest.TestCase):

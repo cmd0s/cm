@@ -1,6 +1,6 @@
-# CM 0.4.4-omc2 on Apple M4 Max
+# CM 0.4.4-omc2 benchmarks with MPI and FLINT
 
-14 December 2026 · OneMoreCurve fork of Andreas Enge’s CM · macOS 27.2.1, arm64
+14 December 2026 · OneMoreCurve fork of Andreas Enge’s CM · Apple M4 Max, macOS 27.2.1, arm64
 
 **`invDefer` was faster than `fixed24` in all eight paired runs**
 on numbers with 969–1,301 digits. The sum of the four median times fell from

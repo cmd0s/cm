@@ -21,7 +21,113 @@ with CM; see the file COPYING. If not, write to the Free Software
 Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA 02111-1307, USA.
 */
 
+#if !defined (__APPLE__) && !defined (_XOPEN_SOURCE)
+#define _XOPEN_SOURCE 700
+#endif
+
 #include "params.h"
+#include <sys/stat.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+/*****************************************************************************/
+
+/* Use the actual executable even when launched via PATH or a symlink.
+   Never search the working directory for data implicitly. */
+static char *executable_path (void)
+{
+#if defined (__linux__)
+   return realpath ("/proc/self/exe", NULL);
+#elif defined (__APPLE__)
+   uint32_t size = 0;
+   char *path, *resolved;
+
+   _NSGetExecutablePath (NULL, &size);
+   if (!size || !(path = malloc (size)))
+      return NULL;
+   resolved = _NSGetExecutablePath (path, &size) == 0 ?
+      realpath (path, NULL) : NULL;
+   free (path);
+   return resolved;
+#else
+   return NULL;
+#endif
+}
+
+/*****************************************************************************/
+
+/* Probe one table per family before starting a potentially long search.
+   Return an absolute path, as the MPI coordinator sends it to the workers. */
+static char *check_modpoldir (const char *candidate)
+{
+   static const char *const probes [] = {
+      "af/af_0047.dat.gz", "df/df_0004.dat.gz", "mf/mf_0030.dat.gz"
+   };
+   char *dir = realpath (candidate, NULL);
+   if (!dir)
+      return NULL;
+   for (size_t i = 0; i < sizeof (probes) / sizeof (probes [0]); i++) {
+      struct stat st;
+      size_t size = strlen (dir) + strlen (probes [i]) + 2;
+      char *file = malloc (size);
+      if (file)
+         snprintf (file, size, "%s/%s", dir, probes [i]);
+      bool readable = file && stat (file, &st) == 0 &&
+         S_ISREG (st.st_mode) && access (file, R_OK) == 0;
+      free (file);
+      if (!readable) {
+         free (dir);
+         return NULL;
+      }
+   }
+   return dir;
+}
+
+/*****************************************************************************/
+
+char *cm_cli_modpoldir (bool verbose)
+{
+   const char *override = getenv ("CM_MODPOLDIR");
+   char *dir = NULL;
+
+   if (override) {
+      dir = check_modpoldir (override);
+      if (!dir)
+         fprintf (stderr, "Invalid CM_MODPOLDIR='%s'.\n", override);
+   }
+   else {
+      char *exe = executable_path ();
+      if (exe) {
+         const char suffix [] = "/../share/cm";
+         char *slash = strrchr (exe, '/');
+         if (slash) {
+            *slash = '\0';
+            size_t size = strlen (exe) + sizeof (suffix);
+            char *path = malloc (size);
+            if (path) {
+               snprintf (path, size, "%s%s", exe, suffix);
+               dir = check_modpoldir (path);
+               free (path);
+            }
+         }
+         free (exe);
+      }
+      /* Release bundles must not embed the build machine's prefix. */
+#if defined (CM_MODPOLDIR) && !defined (CM_RELOCATABLE)
+      if (!dir)
+         dir = check_modpoldir (CM_MODPOLDIR);
+#endif
+   }
+   if (!dir)
+      fprintf (stderr, "Cannot find CM modular polynomials. Install share/cm "
+         "alongside bin or set CM_MODPOLDIR to the directory containing "
+         "the af, df and mf tables.\n");
+   else if (verbose)
+      printf ("CM_MODPOLDIR=%s\n", dir);
+   return dir;
+}
 
 /*****************************************************************************/
 

@@ -2,6 +2,7 @@
 """One local ECPP run at a time in fresh folders, optionally replaying phase 2."""
 import argparse
 import fcntl
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -101,9 +102,32 @@ def timing(path, fields):
 def local_env():
     env = {k: v for k, v in os.environ.items() if not k.startswith("CM_ECPP_")}
     env.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", VECLIB_MAXIMUM_THREADS="1")
-    brew = env.get("BREW_PREFIX", "/opt/homebrew")
-    env["PATH"] = f"{brew}/opt/open-mpi/bin:{brew}/opt/prrte/bin:{brew}/bin:" + env["PATH"]
+    env.setdefault("PATH", os.defpath)
+    if sys.platform == "darwin" or env.get("BREW_PREFIX"):
+        brew = env.get("BREW_PREFIX") or "/opt/homebrew"
+        env["PATH"] = f"{brew}/opt/open-mpi/bin:{brew}/opt/prrte/bin:{brew}/bin:" + env["PATH"]
     return env
+
+
+@lru_cache(maxsize=1)
+def _mpi_btl(launcher):
+    # Open MPI renamed its shared-memory transport in version 5.
+    version = subprocess.run([launcher, "--version"], env=local_env(), timeout=10,
+                             text=True, capture_output=True, check=True)
+    match = re.search(r"\(Open MPI\) ([45])\.", version.stdout + version.stderr)
+    if not match:
+        raise RuntimeError(f"Expected Open MPI 4 or 5 from {launcher} --version")
+    return "self,vader" if match[1] == "4" else "self,sm"
+
+
+def mpi_launcher(ranks, env):
+    if ranks == 1:
+        return []
+    launcher = shutil.which("mpirun", path=env["PATH"])
+    if not launcher:
+        raise RuntimeError("Open MPI mpirun is missing from PATH")
+    return [launcher, "--host", f"localhost:{ranks}", "--bind-to", "none",
+            "--mca", "pml", "ob1", "--mca", "btl", _mpi_btl(launcher), "-np", str(ranks)]
 
 
 def save_metadata(path, record):
@@ -156,12 +180,9 @@ def _run(folder, case, profile, ranks, replay, threads, resume, lock_fd):
         env["CM_ECPP_VERIFY_THREADS"] = str(threads)
     build = "reference" if profile == "reference" else BUILD
     binary = LAB / build / "install/bin" / ("ecpp-mpi" if ranks > 1 else "ecpp")
-    cmd = [str(binary), "-v", "-c", "-n", str(n), "-f", "proof"]
+    cmd = [*mpi_launcher(ranks, env), str(binary), "-v", "-c", "-n", str(n), "-f", "proof"]
     if replay:
         cmd.append("-2")
-    if ranks > 1:
-        cmd = ["mpirun", "--host", f"localhost:{ranks}", "--bind-to", "none",
-               "--mca", "pml", "ob1", "--mca", "btl", "self,sm", "-np", str(ranks), *cmd]
     rec = dict(case=case, digits=len(str(n)), profile=profile, ranks=ranks,
                verify_threads=threads,
                environment=PROFILES[profile], binary=digest(binary),

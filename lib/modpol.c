@@ -28,6 +28,26 @@ static void read_gz_mpz (mpz_t rop, gzFile f);
 
 /*****************************************************************************/
 
+/* Installation paths and user-provided data directories can be long. */
+static gzFile open_modpol (const char *datadir, char type, int level)
+{
+   const char fmt [] = "%s/%cf/%cf_%.4i.dat.gz";
+   int len = snprintf (NULL, 0, fmt, datadir, type, type, level);
+   char *filename;
+   gzFile f;
+
+   if (len < 0 || !(filename = malloc ((size_t) len + 1))) {
+      fprintf (stderr, "Cannot allocate the modular polynomial filename.\n");
+      exit (1);
+   }
+   snprintf (filename, (size_t) len + 1, fmt, datadir, type, type, level);
+   cm_file_gzopen_read (&f, filename);
+   free (filename);
+   return f;
+}
+
+/*****************************************************************************/
+
 static unsigned long int read_gz_ui (gzFile f)
    /* reads and returns an unsigned long integer in base 10 from the gzipped */
    /* file f                                                                 */
@@ -102,16 +122,11 @@ void cm_modpol_read_specialised_mod (mpzx_ptr pol, int level, char type,
       initialised (since its degree is only known inside this function). */
 
 {
-   char filename [255];
-   gzFile f;
+   gzFile f = open_modpol (datadir, type, level);
    int lev, N, n, i, k;
    int c;
    mpz_t* xpow;
    mpz_t tmp;
-
-   sprintf (filename, "%s/%cf/%cf_%.4i.dat.gz", datadir,
-      type, type, level);
-   cm_file_gzopen_read (&f, filename);
 
    lev = read_gz_ui (f);
    if (lev != level) {
@@ -165,7 +180,6 @@ void cm_modpol_print_pari (int level, char type, const char* datadir)
       /* pari seadata format                                                 */
 
 {
-   char filename [255];
    gzFile f;
    int lev, i_old, i, k;
    char c;
@@ -176,9 +190,7 @@ void cm_modpol_print_pari (int level, char type, const char* datadir)
       printf ("instead of 'a'!\n");
       exit (1);
    }
-   sprintf (filename, "%s/%cf/%cf_%.4i.dat.gz", datadir,
-            type, type, level);
-   cm_file_gzopen_read (&f, filename);
+   f = open_modpol (datadir, type, level);
 
    lev = read_gz_ui (f);
    if (lev != level) {
@@ -230,15 +242,10 @@ void cm_modpol_print_magma (int level, char type, const char* datadir)
       /* format                                                              */
 
 {
-   char filename [255];
-   gzFile f;
+   gzFile f = open_modpol (datadir, type, level);
    int lev, i, k;
    char c;
    mpz_t tmp;
-
-   sprintf (filename, "%s/%cf/%cf_%.4i.dat.gz", datadir,
-            type, type, level);
-   cm_file_gzopen_read (&f, filename);
 
    lev = read_gz_ui (f);
    if (lev != level) {
