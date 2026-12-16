@@ -13,6 +13,27 @@ The experimental FLINT exponentiation routine requires a separate build
 option. See the [change log](ChangeLog) and
 [omc2 implementation notes](lab/OMC2.md#changes-in-this-revision).
 
+## ECPP performance
+
+The largest speedup was **13.33×** for the 664-digit prime 2²²⁰³ − 1.
+Both versions used four MPI processes. The `fixed24` profile lowered the
+smoothness bound from 2²⁹ to 2²⁴, so the result includes the effect of
+tuning the search for this input.
+
+| Digits | omc2 configuration | CM 0.4.4 | omc2 | Time change |
+| ---: | --- | ---: | ---: | ---: |
+| 664 | 4 MPI processes, `fixed24` | 113.070 s | **8.485 s** | **−92.5%** |
+| 664 | Serial, `fast24` | 15.439 s | 9.535 s | −38.2% |
+| 664 | Serial, defaults | 19.156 s | 15.359 s | −19.8% |
+| 969 | Serial, `fast24` | 44.838 s | 42.926 s | −4.3% |
+| 969 | Serial, defaults | 43.740 s | 50.012 s | +14.3% |
+
+Each row compares two runs per version on a shared Intel Core i9-14900K
+running Linux x86-64. Times are medians including proof generation and
+both certificate checks. For the 969-digit prime, `fast24` won one of the
+two pairs and the defaults were slower in both.
+[Method, raw timings and reproduction commands](lab/LINUX.md)
+
 ## Get the tools
 
 Choose a binary archive for your system or build from source. All CLI
@@ -72,19 +93,9 @@ files [through PARI/GP](lib/pari.c). Treat both as GP code.
 
 ## Results and reproducibility
 
-In the [Linux x86-64 comparison](lab/LINUX.md) with CM 0.4.4, the
-default serial build took **19.8% less time** for a 664-digit prime and
-**14.3% more time** for a 969-digit prime. Both programs produced the
-same proof for each input. These medians cover two runs per configuration
-on a shared machine and include a separate PARI/GP check.
-
-The [full report and raw data](lab/LINUX.md#measurements) also cover
-tuned serial and four-process MPI runs. The [earlier macOS experiments](lab/OMC2.md)
-include an optional FLINT routine that requires a separate build.
-
 | Question | Guide and data |
 | --- | --- |
-| How does the fork compare with CM 0.4.4? | [Initial serial runs](lab/RESULTS.md) and [eight-process MPI runs](lab/LARGE-MPI.md) |
+| How does the fork compare with CM 0.4.4? | [Linux x86-64 results](lab/LINUX.md#measurements), [initial serial runs](lab/RESULTS.md) and [eight-process MPI runs](lab/LARGE-MPI.md) |
 | Where does time go on larger inputs? | [CPU scaling and a 10,000-digit proof on an earlier build](lab/CPU.md) |
 | How do the search strategies differ? | [Full proofs](lab/OMC2.md) and [one MPI step at a time](lab/STEP.md) |
 | Can both proof phases run at once? | [Overlapping search and curve construction](lab/OVERLAP.md) |

@@ -72,8 +72,10 @@ counts, input hashes and executable hashes.
 
 All 20 timed proofs also passed the packaged `ecpp-check` and a separate
 PARI/GP 2.19.0 check on macOS ARM64. These additional checks are outside
-the reported times. The final Ubuntu x86-64 package contains the same
-`ecpp` and `ecpp-mpi` binaries as the timed runs, verified byte for byte.
+the reported times. The Ubuntu x86-64 package built on the benchmark
+machine contained byte-identical copies of the timed `ecpp` and
+`ecpp-mpi` binaries. Separate CI builds can have different hashes
+because the executables include compiler metadata and a build ID.
 
 ## Recalculate from the recorded data
 
